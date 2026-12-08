@@ -909,10 +909,14 @@ wheels = [
 [[package]]
 name = "gerowallet-nexus-python-client"
 version = "0.1.0"
-source = { git = "https://github.com/Kingpin-Apps/gerowallet-nexus-python-client.git?branch=main#e008107ea22e9fddb874de3aab46cded1e3724f5" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bd/57/58d3f57c67ab676ea36e8f222242085e97949d98f8a60ef6acb4d1b5b6ba/gerowallet_nexus_python_client-0.1.0.tar.gz", hash = "sha256:d6fb5c3f1cc52c1b191577ac94b7a5c10bedd8fdcf7a6b02ddfb624eb4556b28", size = 414027, upload-time = "2026-12-08T21:50:22.67Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/87/9a4ba4277335364d1e0eb1f0732e99f2084c17daab2f6f419935a31204af/gerowallet_nexus_python_client-0.1.0-py3-none-any.whl", hash = "sha256:f7f9036b82c070c90a974f7bdebfd9887bdb8f39621be439b336e49a86c304bb", size = 1096181, upload-time = "2026-12-08T21:50:19.842Z" },
 ]
 
 [[package]]
@@ -1006,10 +1010,14 @@ wheels = [
 [[package]]
 name = "iagon-insight-python-client"
 version = "0.1.0"
-source = { git = "https://github.com/Kingpin-Apps/iagon-insight-python-client.git?branch=main#66e4eddd2795dfe0d4a6f7a16cb353f9d9be2270" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2d/4c/d40b902cab841184230c31afd374f53ad1316024332c36133566fcdd8b93/iagon_insight_python_client-0.1.0.tar.gz", hash = "sha256:c71bf7947e2eca34f114ead2cf04c3707582d0a29f147ba92c95acd7e7040504", size = 110824, upload-time = "2026-12-08T21:50:16.352Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/68/e9/c9b81c48b9827e0a7a6e1a024c2227124f9d0bc3731dbd30a3aa73384f8b/iagon_insight_python_client-0.1.0-py3-none-any.whl", hash = "sha256:a188a7f2df4effb2e4e1bb3fad944edba775e93e49c03fe9016476b14c52f89d", size = 417988, upload-time = "2026-12-08T21:50:14.881Z" },
 ]
 
 [[package]]
@@ -1363,8 +1371,8 @@ requires-dist = [
     { name = "blockfrost-python", specifier = ">=0.7.0,<1.0.0" },
     { name = "cachetools", specifier = ">=5.5.2,<6.0.0" },
     { name = "cbor2", specifier = ">=5.9.0,<6.0.0" },
-    { name = "gerowallet-nexus-python-client", git = "https://github.com/Kingpin-Apps/gerowallet-nexus-python-client.git?branch=main" },
-    { name = "iagon-insight-python-client", git = "https://github.com/Kingpin-Apps/iagon-insight-python-client.git?branch=main" },
+    { name = "gerowallet-nexus-python-client", specifier = ">=0.1.0,<0.2" },
+    { name = "iagon-insight-python-client", specifier = ">=0.1.0,<0.2" },
     { name = "koios-python", git = "https://github.com/KINGH242/koios-python.git?branch=feat%2Fgovernance-api" },
     { name = "pycardano", specifier = ">=0.19.0,<0.20.0" },
     { name = "pyogmios", specifier = ">=1.0,<2.0" },

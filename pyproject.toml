@@ -79,9 +79,6 @@ default-groups = ["dev"]
 # the Governance API is on PyPI and the floor in `dependencies` is raised to it.
 [tool.uv.sources]
 koios-python = { git = "https://github.com/KINGH242/koios-python.git", branch = "feat/governance-api" }
-# Temporary: the generated Iagon Insight and Nexus clients are not on PyPI yet.
-iagon-insight-python-client = { git = "https://github.com/Kingpin-Apps/iagon-insight-python-client.git", branch = "main" }
-gerowallet-nexus-python-client = { git = "https://github.com/Kingpin-Apps/gerowallet-nexus-python-client.git", branch = "main" }
 
 [tool.uv.build-backend]
 module-name = "pccontext"

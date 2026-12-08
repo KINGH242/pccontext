@@ -71,3 +71,7 @@ ensure-pure-cbor2:
 clean:
     rm -rf build dist .eggs cov_html docs/build .pytest_cache .ruff_cache .coverage
     find . -name '__pycache__' -not -path './.venv/*' -exec rm -rf {} +
+
+# Run the live Demeter, Iagon Insight and Nexus tests on every network that has a key in 1Password
+test-live-providers *args:
+    op run --env-file ~/.secrets.env -- env PCCONTEXT_LIVE_TESTS=1 uv run pytest tests/backend/test_providers_live.py -v {{args}}

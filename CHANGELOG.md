@@ -1,3 +1,25 @@
+## v0.9.0 (2026-12-08)
+
+### Feat
+
+- Iagon Insight on preview, and an empty list for unknown stake addresses
+- Demeter, Iagon Insight and Nexus chain contexts and keyless Blockfrost-compatible endpoints
+- rebuild the Ogmios context on pyogmios for Ogmios v7
+
+### Fix
+
+- install the project when Read the Docs builds the docs
+- spell out Generator's type arguments for Python 3.11 and 3.12
+- reject addresses without a stake credential in explorer and Koios lookups
+- unwrap Yaci native script JSON and reject script-hash pool owners
+- round coins per UTxO byte down and keep exact ratios in the models
+- keep bootstrap witnesses and indefinite-list plutus data when assembling
+- **deps**: require yaci-client 1.0.1
+
+### Refactor
+
+- tighten types the type checker flagged
+
 ## 0.8.2 (2026-09-21)
 
 ### Fix

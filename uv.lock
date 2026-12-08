@@ -907,9 +907,9 @@ wheels = [
 ]
 
 [[package]]
-name = "gerowallet-nexus-client"
+name = "gerowallet-nexus-python-client"
 version = "0.1.0"
-source = { editable = "../../AGL/Kingpin-Apps/gerowallet-nexus-client" }
+source = { editable = "../../AGL/Kingpin-Apps/gerowallet-nexus-python-client" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
@@ -1031,9 +1031,9 @@ wheels = [
 ]
 
 [[package]]
-name = "iagon-insight-client"
+name = "iagon-insight-python-client"
 version = "0.1.0"
-source = { editable = "../../AGL/Kingpin-Apps/iagon-insight-client" }
+source = { editable = "../../AGL/Kingpin-Apps/iagon-insight-python-client" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx2" },
@@ -1375,8 +1375,8 @@ dependencies = [
     { name = "blockfrost-python" },
     { name = "cachetools" },
     { name = "cbor2" },
-    { name = "gerowallet-nexus-client" },
-    { name = "iagon-insight-client" },
+    { name = "gerowallet-nexus-python-client" },
+    { name = "iagon-insight-python-client" },
     { name = "koios-python" },
     { name = "pycardano" },
     { name = "pyogmios" },
@@ -1417,8 +1417,8 @@ requires-dist = [
     { name = "blockfrost-python", specifier = ">=0.7.0,<1.0.0" },
     { name = "cachetools", specifier = ">=5.5.2,<6.0.0" },
     { name = "cbor2", specifier = ">=5.9.0,<6.0.0" },
-    { name = "gerowallet-nexus-client", editable = "../../AGL/Kingpin-Apps/gerowallet-nexus-client" },
-    { name = "iagon-insight-client", editable = "../../AGL/Kingpin-Apps/iagon-insight-client" },
+    { name = "gerowallet-nexus-python-client", editable = "../../AGL/Kingpin-Apps/gerowallet-nexus-python-client" },
+    { name = "iagon-insight-python-client", editable = "../../AGL/Kingpin-Apps/iagon-insight-python-client" },
     { name = "koios-python", git = "https://github.com/KINGH242/koios-python.git?branch=feat%2Fgovernance-api" },
     { name = "pycardano", specifier = ">=0.19.0,<0.20.0" },
     { name = "pyogmios", specifier = ">=1.0,<2.0" },

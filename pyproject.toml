@@ -33,6 +33,8 @@ dependencies = [
     "blockfrost-python>=0.7.0,<1.0.0",
     # 1.0.1 allows httpx 0.28 and declares its real floors (httpx 0.25.1, attrs 22.2).
     "yaci-client>=1.0.1,<2.0",
+    "iagon-insight-python-client>=0.1.0,<0.2",
+    "gerowallet-nexus-python-client>=0.1.0,<0.2",
 ]
 
 [project.urls]

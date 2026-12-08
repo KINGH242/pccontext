@@ -20,7 +20,18 @@ Choosing a context
      - Use it when
      - Runs against
    * - :ref:`Blockfrost <ctx-blockfrost>`
-     - You want a hosted API and are happy to register for a key.
+     - Existing code only: Blockfrost.io is shutting down. Also any
+       Blockfrost-compatible endpoint, such as your own Dolos.
+     - Hosted service or your own server
+   * - :ref:`Demeter <ctx-demeter>`
+     - You want Blockfrost's API from the provider Blockfrost recommends.
+     - Hosted service
+   * - :ref:`Iagon Insight <ctx-iagon-insight>`
+     - You want mainnet or preprod UTxOs with datums and scripts resolved.
+     - Hosted service
+   * - :ref:`Nexus <ctx-nexus>`
+     - You want the widest hosted governance coverage, including stake
+       distributions.
      - Hosted service
    * - :ref:`Koios <ctx-koios>`
      - You want a hosted API with no signup.
@@ -57,6 +68,10 @@ stating plainly:
    * - ``BlockFrostChainContext``, ``CardanoCliChainContext``
      - :class:`pccontext.Network` — ``MAINNET``, ``PREPROD``, ``PREVIEW``,
        ``SANCHONET``, ``GUILDNET``, ``CUSTOM``
+   * - ``DemeterChainContext``, ``NexusChainContext``
+     - :class:`pccontext.Network` — ``MAINNET`` (default), ``PREPROD`` or ``PREVIEW``
+   * - ``IagonInsightChainContext``
+     - :class:`pccontext.Network` — ``MAINNET`` (default) or ``PREPROD``
    * - ``OgmiosChainContext``
      - :class:`pycardano.Network` — ``MAINNET`` or ``TESTNET`` only
    * - ``KoiosChainContext``
@@ -73,8 +88,14 @@ PyCardano's transaction builder expects.
 Blockfrost
 ----------
 
-A wrapper around the `Blockfrost <https://blockfrost.io/>`_ API. Needs a project
-ID, which is free for the standard tier.
+.. warning::
+
+   Blockfrost.io is shutting down: preview closes on 2026-12-15, preprod on
+   2026-12-30 and mainnet on 2027-01-31. Move to :ref:`Demeter <ctx-demeter>`,
+   :ref:`Koios <ctx-koios>`, :ref:`Iagon Insight <ctx-iagon-insight>` or
+   :ref:`Nexus <ctx-nexus>`.
+
+A wrapper around the `Blockfrost <https://blockfrost.io/>`_ API.
 
 .. code-block:: python
 
@@ -86,8 +107,101 @@ ID, which is free for the standard tier.
    )
 
 The project ID is scoped to one network by Blockfrost, so it must match the
-``network`` you pass. Pass ``base_url`` to point at a self-hosted deployment;
-otherwise the URL is derived from ``network``.
+``network`` you pass.
+
+**Any Blockfrost-compatible API.** Pass ``base_url`` to use another server that
+serves the Blockfrost API, such as a self-hosted
+`Dolos <https://github.com/txpipe/dolos>`_. The URL may end in ``/api`` or
+``/api/v0``. The ``project_id`` is optional with a ``base_url``: without one, no
+``project_id`` header is sent, and a ``BLOCKFROST_PROJECT_ID`` in the
+environment is never sent to that server. ``network`` is then required.
+
+.. code-block:: python
+
+   context = BlockFrostChainContext(
+       network=Network.PREVIEW,
+       base_url="http://localhost:3000/api/v0",
+   )
+
+.. _ctx-demeter:
+
+Demeter
+-------
+
+`Demeter <https://demeter.run/>`_ (TxPipe) serves the Blockfrost API from Dolos,
+and is the replacement Blockfrost recommends. ``DemeterChainContext`` is a
+``BlockFrostChainContext`` pointed at Demeter, so it answers every query the
+same way.
+
+.. code-block:: python
+
+   from pccontext import DemeterChainContext, Network
+
+   context = DemeterChainContext(api_key="dmtr_...", network=Network.PREPROD)
+
+Each Demeter key serves one network. Without ``api_key`` the key is read from
+``DEMETER_API_KEY``, or from the variable named in ``environment_variable``.
+Demeter does not serve the mempool, ``/metrics``, IPFS or webhooks. Its 401 and
+429 errors come back with an empty body, and each evaluate call counts as ten
+requests.
+
+.. _ctx-iagon-insight:
+
+Iagon Insight
+-------------
+
+Reads `Iagon Insight <https://insight.iagon.com/>`_'s own API (``/v1``) through
+the `iagon-insight-python-client <https://github.com/Kingpin-Apps/iagon-insight-python-client>`_
+package. Mainnet, preprod and preview. One ``iagi_`` key works on all three
+networks.
+
+.. code-block:: python
+
+   from pccontext import IagonInsightChainContext, Network
+
+   context = IagonInsightChainContext(api_key="iagi_...", network=Network.MAINNET)
+
+Without ``api_key`` the key is read from ``IAGON_API_KEY``. Iagon's API has no
+committee or per-proposal vote routes, no stake distributions and no pool
+operational-certificate counter, so ``gov_action_votes``, ``gov_actions_all``,
+``committee_state``, ``committee_member_info``, ``drep_stake_distribution``,
+``spo_stake_distribution`` and ``kes_period_info`` raise
+``NotImplementedError``. A failed request raises
+:class:`pccontext.IagonInsightError`.
+
+.. _ctx-nexus:
+
+Nexus
+-----
+
+Reads GeroWallet's `Nexus <https://nexus.gerowallet.io/>`_ API through the
+`gerowallet-nexus-python-client <https://github.com/Kingpin-Apps/gerowallet-nexus-python-client>`_
+package. Mainnet, preprod and preview, all from one host.
+
+.. code-block:: python
+
+   from pccontext import NexusChainContext, Network
+
+   context = NexusChainContext(api_key="nxs_...", network=Network.PREVIEW)
+
+Each Nexus key serves one network. Without ``api_key`` the key is read from
+``NEXUS_API_KEY`` (mainnet), ``NEXUS_API_KEY_PREPROD`` or
+``NEXUS_API_KEY_PREVIEW``, or from the variable named in
+``environment_variable``. A failed request raises :class:`pccontext.NexusError`.
+
+Nexus has no treasury or KES route, so ``treasury`` and ``kes_period_info`` raise
+``NotImplementedError``. Other limits:
+
+* Governance actions are read from the transaction that proposed them. Nexus
+  reports a concluded action's status without the epoch it was reached in, so
+  the ``*_epoch`` fields stay ``None`` and the status is in
+  ``reported_status``. Votes are the latest per voter.
+* Committee members carry no hot credentials, because Nexus does not say
+  whether a hot key hash is a key or a script. Resignations are not reported.
+* ``drep_stake_distribution`` leaves out retired DReps and the always-abstain
+  and always-no-confidence options.
+* ``spo_stake_distribution`` is active stake only, and reads every pool ever
+  registered (more than 6,000 on mainnet, 100 per request).
 
 .. _ctx-koios:
 

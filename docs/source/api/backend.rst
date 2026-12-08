@@ -8,6 +8,21 @@ Blockfrost
 
 .. automodule:: pccontext.backend.blockfrost
 
+Demeter
+-------
+
+.. automodule:: pccontext.backend.demeter
+
+Iagon Insight
+-------------
+
+.. automodule:: pccontext.backend.iagon_insight
+
+Nexus
+-----
+
+.. automodule:: pccontext.backend.nexus
+
 Koios
 -----
 

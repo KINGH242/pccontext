@@ -22,7 +22,9 @@ just docs
 The library supports multiple blockchain data providers and local node interfaces. Choose the appropriate chain context based on your setup and requirements.
 
 <details>
-<summary><strong>Blockfrost</strong></summary>
+<summary><strong>Blockfrost (closing)</strong></summary>
+
+Blockfrost.io is shutting down: preview closes on 2026-12-15, preprod on 2026-12-30 and mainnet on 2027-01-31. Use Demeter, Koios, Iagon Insight or Nexus instead.
 
 ```python
 from pccontext import BlockFrostChainContext, Network
@@ -31,6 +33,48 @@ chain_context = BlockFrostChainContext(
     project_id="your_project_id",
     network=Network.MAINNET,
 )
+
+# Any Blockfrost-compatible API, such as your own Dolos. The key is optional.
+chain_context = BlockFrostChainContext(network=Network.PREVIEW, base_url="http://localhost:3000/api/v0")
+```
+
+</details>
+
+<details>
+<summary><strong>Demeter</strong></summary>
+
+Blockfrost's API, served by Demeter (TxPipe). The key is read from `DEMETER_API_KEY` if not passed.
+
+```python
+from pccontext import DemeterChainContext, Network
+
+chain_context = DemeterChainContext(api_key="dmtr_...", network=Network.PREPROD)
+```
+
+</details>
+
+<details>
+<summary><strong>Iagon Insight</strong></summary>
+
+Mainnet, preprod and preview; one key works on all three. The key is read from `IAGON_API_KEY` if not passed.
+
+```python
+from pccontext import IagonInsightChainContext, Network
+
+chain_context = IagonInsightChainContext(api_key="iagi_...", network=Network.MAINNET)
+```
+
+</details>
+
+<details>
+<summary><strong>Nexus</strong></summary>
+
+Mainnet, preprod and preview. The key is read from `NEXUS_API_KEY`, `NEXUS_API_KEY_PREPROD` or `NEXUS_API_KEY_PREVIEW` if not passed.
+
+```python
+from pccontext import NexusChainContext, Network
+
+chain_context = NexusChainContext(api_key="nxs_...", network=Network.PREVIEW)
 ```
 
 </details>

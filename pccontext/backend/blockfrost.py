@@ -168,13 +168,39 @@ def _owner_key_hash(owner: str) -> VerificationKeyHash:
     return VerificationKeyHash(part.payload)
 
 
+def _api_root(base_url: str) -> str:
+    """Strip the API version from a Blockfrost-compatible base URL.
+
+    ``BlockFrostApi`` appends ``/v0`` itself, but providers document their URLs
+    with it (``https://host/api/v0``), so both spellings are accepted.
+
+    Args:
+        base_url (str): The base URL, with or without a trailing ``/v0``.
+
+    Returns:
+        str: The URL without a trailing slash or ``/v0``.
+    """
+    root = base_url.rstrip("/")
+    return root[: -len("/v0")] if root.endswith("/v0") else root
+
+
 class BlockFrostChainContext(ChainContext):
     """A `BlockFrost <https://blockfrost.io/>`_ API wrapper for the client code to interact with.
 
+    Blockfrost.io is shutting down (preview 2026-12-15, preprod 2026-12-30,
+    mainnet 2027-01-31). This context also serves any Blockfrost-compatible
+    API, such as a self-hosted `Dolos <https://github.com/txpipe/dolos>`_: pass
+    its ``base_url``, and a ``project_id`` only if it needs one. For Demeter use
+    :class:`DemeterChainContext`.
+
     Args:
         project_id (str): A BlockFrost project ID obtained from https://blockfrost.io.
-        network (Network): Network to use.
-        base_url (str): Base URL for the BlockFrost API. Defaults to the preprod url.
+            Optional when ``base_url`` is given: a keyless endpoint gets no
+            ``project_id`` header at all.
+        network (Network): Network to use. Required unless the project ID
+            starts with the network name.
+        base_url (str): Base URL of a Blockfrost-compatible API, with or without
+            the trailing ``/v0``. Defaults to blockfrost.io for the network.
     """
 
     api: BlockFrostApi
@@ -186,26 +212,26 @@ class BlockFrostChainContext(ChainContext):
 
     def __init__(
         self,
-        project_id: str,
+        project_id: Optional[str] = None,
         network: Optional[Network] = None,
         base_url: Optional[str] = None,
     ):
-        if not project_id:
+        if not project_id and base_url is None:
             raise ValueError("Project ID must be provided.")
 
         if network is not None:
             self._network = network
-        elif project_id.startswith("mainnet"):
+        elif project_id and project_id.startswith("mainnet"):
             self._network = Network.MAINNET
-        elif project_id.startswith("preprod"):
+        elif project_id and project_id.startswith("preprod"):
             self._network = Network.PREPROD
-        elif project_id.startswith("preview"):
+        elif project_id and project_id.startswith("preview"):
             self._network = Network.PREVIEW
         else:
             raise ValueError("Project ID might not be valid. Or try specifying the network explicitly.")
 
         if base_url is not None:
-            self._base_url = base_url
+            self._base_url = _api_root(base_url)
         elif self._network == Network.MAINNET:
             self._base_url = ApiUrls.mainnet.value
         elif self._network == Network.PREPROD:
@@ -215,9 +241,13 @@ class BlockFrostChainContext(ChainContext):
         else:
             raise ValueError("Project ID might not be valid. Or try specifying the network explicitly.")
 
-        self._project_id = project_id
+        self._project_id = project_id or None
 
-        self.api = BlockFrostApi(project_id=self._project_id, base_url=self._base_url)
+        self.api = BlockFrostApi(project_id=self._project_id or "", base_url=self._base_url, api_version="v0")
+        # BlockFrostApi falls back to BLOCKFROST_PROJECT_ID when it gets no key. A
+        # keyless endpoint must not be sent that key, so set it back; requests then
+        # leaves out the header whose value is None.
+        self.api.project_id = self._project_id
 
         try:
             self._epoch_info = self.api.epoch_latest()

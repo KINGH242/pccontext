@@ -56,7 +56,7 @@ chain_context = DemeterChainContext(api_key="dmtr_...", network=Network.PREPROD)
 <details>
 <summary><strong>Iagon Insight</strong></summary>
 
-Mainnet and preprod only. The key is read from `IAGON_API_KEY` if not passed.
+Mainnet, preprod and preview; one key works on all three. The key is read from `IAGON_API_KEY` if not passed.
 
 ```python
 from pccontext import IagonInsightChainContext, Network

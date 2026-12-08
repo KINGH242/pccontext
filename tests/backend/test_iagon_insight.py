@@ -264,11 +264,12 @@ def ctx():
 # -- Construction ------------------------------------------------------------
 
 
-def test_base_urls_and_no_preview():
+def test_base_urls_for_all_three_networks():
     assert IagonInsightChainContext.base_url(Network.MAINNET) == "https://mainnet.insight.iagon.com"
     assert IagonInsightChainContext.base_url(Network.PREPROD) == "https://preprod.insight.iagon.com"
+    assert IagonInsightChainContext.base_url(Network.PREVIEW) == "https://preview.insight.iagon.com"
     with pytest.raises(UnsupportedNetworkError):
-        IagonInsightChainContext(api_key="iagi_fake", network=Network.PREVIEW)
+        IagonInsightChainContext(api_key="iagi_fake", network=Network.SANCHONET)
 
 
 def test_missing_key_raises_before_any_request(monkeypatch):
@@ -536,6 +537,10 @@ def test_stake_address_info(ctx):
     assert info[0].reward_account_balance == 1_234_567
     assert info[0].stake_delegation == "pool1pu5jlj4q9w9jlxeu370a3c9myx47md5j5m2str0naunn2q3lkdy"
     assert info[0].delegate_representative is None
+
+
+def test_unknown_stake_address_is_empty(ctx):
+    assert ctx.stake_address_info("stake1ux4anvhk6n3p308mglu4rp0gdaz8q30ewy990mhq2dznt7sdnezzn") == []
 
 
 def test_stake_pools(ctx):

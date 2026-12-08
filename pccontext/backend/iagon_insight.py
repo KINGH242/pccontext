@@ -103,6 +103,7 @@ Script = Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
 _BASE_URLS = {
     Network.MAINNET: "https://mainnet.insight.iagon.com",
     Network.PREPROD: "https://preprod.insight.iagon.com",
+    Network.PREVIEW: "https://preview.insight.iagon.com",
 }
 
 # Every name a provider uses for a redeemer purpose, mapped to the tag name the
@@ -159,8 +160,8 @@ class IagonInsightChainContext(ChainContext):
 
         context = IagonInsightChainContext(api_key="iagi_...", network=Network.MAINNET)
 
-    Iagon Insight serves mainnet and preprod only; there is no preview. One key
-    works on both networks.
+    Iagon Insight serves mainnet, preprod and preview. One key works on all
+    three networks.
 
     Iagon's API has no committee or per-proposal vote routes, no stake
     distributions (only one pool's or DRep's stake at a time) and no pool
@@ -173,14 +174,15 @@ class IagonInsightChainContext(ChainContext):
     Args:
         api_key (Optional[str]): The Iagon Insight key (``iagi_…``). If ``None``,
             it is read from ``environment_variable``.
-        network (Network): :attr:`Network.MAINNET` or :attr:`Network.PREPROD`.
+        network (Network): :attr:`Network.MAINNET`, :attr:`Network.PREPROD` or
+            :attr:`Network.PREVIEW`.
         environment_variable (Optional[str]): Where to read the key from when
             ``api_key`` is not given. Defaults to ``IAGON_API_KEY``.
         client (Optional[AuthenticatedClient]): A pre-built generated client,
             for tests or custom transports.
 
     Raises:
-        :class:`UnsupportedNetworkError`: When ``network`` is not mainnet or preprod.
+        :class:`UnsupportedNetworkError`: When ``network`` is not mainnet, preprod or preview.
         ValueError: When no key is given or found.
     """
 
@@ -215,11 +217,11 @@ class IagonInsightChainContext(ChainContext):
         """The Iagon Insight base URL for ``network``.
 
         Raises:
-            :class:`UnsupportedNetworkError`: When ``network`` is not mainnet or preprod.
+            :class:`UnsupportedNetworkError`: When ``network`` is not mainnet, preprod or preview.
         """
         url = _BASE_URLS.get(network)
         if url is None:
-            raise UnsupportedNetworkError(f"{network.value} (Iagon Insight serves mainnet and preprod only)")
+            raise UnsupportedNetworkError(f"{network.value} (Iagon Insight serves mainnet, preprod and preview only)")
         return url
 
     @property
@@ -581,10 +583,20 @@ class IagonInsightChainContext(ChainContext):
     # -- Stake --------------------------------------------------------------
 
     def stake_address_info(self, stake_address: str) -> List[StakeAddressInfo]:
-        account = self._required(
-            self._data(f"account {stake_address}", get_accounts_stake_address, stake_address),
-            f"account {stake_address}",
-        )
+        """Gets the stake address information.
+
+        An address Iagon has never seen (a 404) gives an empty list, as with
+        :class:`OgmiosChainContext` and :class:`KoiosChainContext`.
+
+        Args:
+            stake_address (str): The stake address (``stake…`` or ``stake_test…``).
+
+        Returns:
+            List[StakeAddressInfo]: The stake address information.
+        """
+        account = self._data(f"account {stake_address}", get_accounts_stake_address, stake_address, allow_missing=True)
+        if account is None:
+            return []
         return [
             StakeAddressInfo(
                 active=bool(self._required(account.get("active"), "the account's active flag")),

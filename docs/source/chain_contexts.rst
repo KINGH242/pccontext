@@ -151,9 +151,9 @@ Iagon Insight
 -------------
 
 Reads `Iagon Insight <https://insight.iagon.com/>`_'s own API (``/v1``) through
-the `iagon-insight-client <https://github.com/Kingpin-Apps/iagon-insight-client>`_
-package. Mainnet and preprod only; there is no preview. One ``iagi_`` key works
-on both networks.
+the `iagon-insight-python-client <https://github.com/Kingpin-Apps/iagon-insight-python-client>`_
+package. Mainnet, preprod and preview. One ``iagi_`` key works on all three
+networks.
 
 .. code-block:: python
 
@@ -175,7 +175,7 @@ Nexus
 -----
 
 Reads GeroWallet's `Nexus <https://nexus.gerowallet.io/>`_ API through the
-`gerowallet-nexus-client <https://github.com/Kingpin-Apps/gerowallet-nexus-client>`_
+`gerowallet-nexus-python-client <https://github.com/Kingpin-Apps/gerowallet-nexus-python-client>`_
 package. Mainnet, preprod and preview, all from one host.
 
 .. code-block:: python

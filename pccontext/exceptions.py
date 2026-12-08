@@ -6,6 +6,8 @@ __all__ = [
     "CardanoCLIError",
     "CardanoNodeError",
     "BlockfrostError",
+    "IagonInsightError",
+    "NexusError",
     "OgmiosError",
     "CardanoModelError",
     "OfflineTransferFileError",
@@ -52,6 +54,34 @@ class BlockfrostError(Exception):
     """
 
     def __init__(self, message="Ogmios failed to run."):
+        self.message = message
+        super().__init__(self.message)
+
+
+class IagonInsightError(ValueError):
+    """
+    Exception raised when an Iagon Insight query fails or returns data that cannot be used.
+
+    A subclass of :class:`ValueError`, so code that caught ``ValueError`` keeps working.
+
+    :param message: explanation of the error
+    """
+
+    def __init__(self, message="Iagon Insight query failed."):
+        self.message = message
+        super().__init__(self.message)
+
+
+class NexusError(ValueError):
+    """
+    Exception raised when a Nexus query fails or returns data that cannot be used.
+
+    A subclass of :class:`ValueError`, so code that caught ``ValueError`` keeps working.
+
+    :param message: explanation of the error
+    """
+
+    def __init__(self, message="Nexus query failed."):
         self.message = message
         super().__init__(self.message)
 

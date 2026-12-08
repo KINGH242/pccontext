@@ -37,6 +37,12 @@ class GovActionInfo(BaseModel):
     enacted_epoch: Optional[int] = field(default=None, metadata={"aliases": ["enacted_epoch", "enactedEpoch"]})
     dropped_epoch: Optional[int] = field(default=None, metadata={"aliases": ["dropped_epoch", "droppedEpoch"]})
     expired_epoch: Optional[int] = field(default=None, metadata={"aliases": ["expired_epoch", "expiredEpoch"]})
+    reported_status: Optional[GovActionStatus] = field(default=None)
+    """A concluded status the provider reports without the epoch it was reached in.
+
+    Set by contexts such as Nexus, whose API names an action's final status but
+    not when it got there. :attr:`status` falls back to it when no epoch is set.
+    """
 
     @property
     def status(self) -> Optional[GovActionStatus]:
@@ -53,4 +59,4 @@ class GovActionInfo(BaseModel):
             return GovActionStatus.DROPPED
         if self.expired_epoch is not None:
             return GovActionStatus.EXPIRED
-        return None
+        return self.reported_status

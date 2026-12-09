@@ -1,6 +1,6 @@
 [project]
 name = "pccontext"
-version = "0.9.0"
+version = "0.9.1"
 description = "Chain Contexts for PyCardano library"
 readme = "README.md"
 license = "MIT"

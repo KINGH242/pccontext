@@ -1,3 +1,9 @@
+## v0.9.1 (2026-12-09)
+
+### Build
+
+- **deps**: bump setuptools to 84.1.0, filelock to 4.4.1 and virtualenv to 21.17.1 to clear Dependabot alerts
+
 ## v0.9.0 (2026-12-08)
 
 ### Feat

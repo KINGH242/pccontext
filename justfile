@@ -73,5 +73,6 @@ clean:
     find . -name '__pycache__' -not -path './.venv/*' -exec rm -rf {} +
 
 # Run the live Demeter, Iagon Insight and Nexus tests on every network that has a key in 1Password
+# Keys: IAGON_API_KEY, NEXUS_API_KEY[_PREPROD|_PREVIEW], DEMETER_API_KEY_{MAINNET,PREPROD,PREVIEW}
 test-live-providers *args:
     op run --env-file ~/.secrets.env -- env PCCONTEXT_LIVE_TESTS=1 uv run pytest tests/backend/test_providers_live.py -v {{args}}

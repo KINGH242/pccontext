@@ -46,12 +46,23 @@ NEXUS_KEYS = {
 }
 
 
-def _demeter_key() -> str:
-    return os.environ.get("DEMETER_API_KEY") or os.environ.get("DEMETER_BLOCKFROST_API_KEY") or ""
+#: Demeter keys are per network. ``DEMETER_API_KEY`` with ``DEMETER_NETWORK`` (default
+#: mainnet) still works for a single key.
+DEMETER_KEYS = {
+    Network.MAINNET: "DEMETER_API_KEY_MAINNET",
+    Network.PREPROD: "DEMETER_API_KEY_PREPROD",
+    Network.PREVIEW: "DEMETER_API_KEY_PREVIEW",
+}
 
 
-def _demeter_network() -> Network:
-    return Network(os.environ.get("DEMETER_NETWORK", "mainnet"))
+def _demeter_key(network: Network) -> str:
+    key = os.environ.get(DEMETER_KEYS[network])
+    if key:
+        return key
+    single = os.environ.get("DEMETER_API_KEY") or os.environ.get("DEMETER_BLOCKFROST_API_KEY") or ""
+    if single and Network(os.environ.get("DEMETER_NETWORK", "mainnet")) == network:
+        return single
+    return ""
 
 
 #: provider name -> (whether it can serve ``network``, factory)
@@ -65,8 +76,8 @@ PROVIDERS: Dict[str, tuple] = {
         lambda network: NexusChainContext(network=network),
     ),
     "demeter": (
-        lambda network: bool(_demeter_key()) and network == _demeter_network(),
-        lambda network: DemeterChainContext(api_key=_demeter_key(), network=network),
+        lambda network: bool(_demeter_key(network)),
+        lambda network: DemeterChainContext(api_key=_demeter_key(network), network=network),
     ),
 }
 

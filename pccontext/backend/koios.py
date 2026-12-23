@@ -238,8 +238,8 @@ class KoiosChainContext(ChainContext):
         multi_assets = MultiAsset()
         for item in result["asset_list"]:
             # The utxo contains Multi-asset
-            policy_id = ScriptHash(item["policy_id"])
-            asset_name = AssetName(item["asset_name"])
+            policy_id = ScriptHash(bytes.fromhex(item["policy_id"]))
+            asset_name = AssetName(bytes.fromhex(item["asset_name"] or ""))
 
             if policy_id not in multi_assets:
                 multi_assets[policy_id] = Asset()

@@ -194,6 +194,18 @@ class TestUtxo:
         )
         assert script_hash(output.script).payload.hex() == on_chain
 
+    @pytest.mark.parametrize("asset_name", ["74534f4c", "", None])
+    def test_native_assets(self, chain_context, asset_name):
+        """Policy ids and asset names arrive as hex; an unnamed token has none."""
+        policy_id = "e16c2dc8ae937e8d3790c7fd7168d7b994621ba14ca11415f39fed72"
+        output = self._output(
+            chain_context,
+            asset_list=[{"policy_id": policy_id, "asset_name": asset_name, "quantity": "2343242"}],
+        )
+        assert output.amount.multi_asset.to_primitive() == {
+            bytes.fromhex(policy_id): {bytes.fromhex(asset_name or ""): 2343242}
+        }
+
     def test_address_utxos_share_the_same_parsing(self, chain_context):
         row = dict(self.UTXO_ROW, inline_datum={"bytes": "d87980", "value": {"constructor": 0, "fields": []}})
         with patch("koios_python.URLs.get_address_utxos", return_value=[row]):

@@ -173,6 +173,8 @@ class TestCardanoCliChainContext:
                         "spend:0": {"memory": 10, "steps": 20},
                         "withdraw:0": {"memory": 30, "steps": 40},
                         "publish:1": {"memory": 50, "steps": 60},
+                        "vote:0": {"memory": 70, "steps": 80},
+                        "propose:0": {"memory": 90, "steps": 100},
                     }
                 }
             }
@@ -184,6 +186,8 @@ class TestCardanoCliChainContext:
             "spend:0": ExecutionUnits(10, 20),
             "withdrawal:0": ExecutionUnits(30, 40),
             "certificate:1": ExecutionUnits(50, 60),
+            "voting:0": ExecutionUnits(70, 80),
+            "proposing:0": ExecutionUnits(90, 100),
         }
 
     def test_evaluate_failure_raises(self, yaci_devkit_chain_context):

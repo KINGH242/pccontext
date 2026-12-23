@@ -61,6 +61,7 @@ from pycardano.transaction import (
 from pycardano.types import JsonDict
 
 from pccontext.backend import ChainContext
+from pccontext.backend._reference_scripts import ReferenceScripts
 from pccontext.enums import CommitteeMemberStatus, DRepStatus, Era, Network, PoolStatus
 from pccontext.exceptions import BlockfrostError, PoolMetadataError
 from pccontext.models import (
@@ -87,6 +88,15 @@ __all__ = ["BlockFrostChainContext"]
 # Blockfrost reports a pool's margin as a float. Rendering it back as a
 # fraction over 10^8 keeps every digit the API can meaningfully express.
 _MARGIN_DENOMINATOR = 100_000_000
+
+#: Ogmios's redeemer purposes that pycardano's transaction builder looks up under other
+#: names. Blockfrost and Demeter translate some of them, but not votes and proposals.
+_OGMIOS_PURPOSES = {
+    "publish": "certificate",
+    "withdraw": "withdrawal",
+    "vote": "voting",
+    "propose": "proposing",
+}
 
 
 def _try_fix_script(
@@ -243,6 +253,7 @@ class BlockFrostChainContext(ChainContext):
 
         self._project_id = project_id or None
 
+        self._reference_scripts = ReferenceScripts(lambda script_hash: self._get_script(script_hash))
         self.api = BlockFrostApi(project_id=self._project_id or "", base_url=self._base_url, api_version="v0")
         # BlockFrostApi falls back to BLOCKFROST_PROJECT_ID when it gets no key. A
         # keyless endpoint must not be sent that key, so set it back; requests then
@@ -271,6 +282,10 @@ class BlockFrostChainContext(ChainContext):
         if int(time.time()) < self._epoch_info.end_time:
             return False
         self._epoch_info = self.api.epoch_latest()
+        self._epoch = self._epoch_info.epoch
+        # Whichever property notices the rollover, the others must refresh too.
+        self._genesis_param = None
+        self._protocol_param = None
         return True
 
     @property
@@ -279,10 +294,8 @@ class BlockFrostChainContext(ChainContext):
 
     @property
     def epoch(self) -> int:
-        if not self._epoch or self._check_epoch_and_update():
-            new_epoch: int = self.api.epoch_latest().epoch
-            self._epoch = new_epoch
-        return self._epoch
+        self._check_epoch_and_update()
+        return self._epoch_info.epoch
 
     @property
     def last_block_slot(self) -> int:
@@ -374,7 +387,9 @@ class BlockFrostChainContext(ChainContext):
 
     def _utxos(self, address: str) -> List[UTxO]:
         try:
-            results = self.api.address_utxos(address, gather_pages=True)
+            # Reading an address with many scripts can use up the service's limit, so the next
+            # listing has to be able to wait as well.
+            results = self._reference_scripts.patiently(lambda: self.api.address_utxos(address, gather_pages=True))
         except ApiError as e:
             if e.status_code == 404:
                 return []
@@ -382,6 +397,8 @@ class BlockFrostChainContext(ChainContext):
                 raise e
 
         utxos = []
+        script_hashes = (getattr(result, "reference_script_hash", None) for result in results)
+        scripts = self._reference_scripts.read(script_hash for script_hash in script_hashes if script_hash)
 
         for result in results:
             tx_in = TransactionInput.from_primitive([result.tx_hash, result.output_index])
@@ -415,7 +432,7 @@ class BlockFrostChainContext(ChainContext):
             script = None
 
             if hasattr(result, "reference_script_hash") and result.reference_script_hash:
-                script = self._get_script(result.reference_script_hash)
+                script = scripts[result.reference_script_hash]
 
             tx_out = TransactionOutput(
                 Address.from_primitive(address),
@@ -486,7 +503,11 @@ class BlockFrostChainContext(ChainContext):
         datum = RawCBOR(bytes.fromhex(inline_datum)) if inline_datum else None
 
         reference_script_hash = getattr(result, "reference_script_hash", None)
-        script = self._get_script(reference_script_hash) if reference_script_hash else None
+        script = (
+            self._reference_scripts.read([reference_script_hash])[reference_script_hash]
+            if reference_script_hash
+            else None
+        )
 
         tx_out = TransactionOutput(
             Address.from_primitive(result.address),
@@ -543,14 +564,28 @@ class BlockFrostChainContext(ChainContext):
             cbor = cbor.hex()
         with tempfile.NamedTemporaryFile(delete=False, mode="w") as f:
             f.write(cbor)
-        result = self.api.transaction_evaluate(f.name).result
-        os.remove(f.name)
+        try:
+            answer = self.api.transaction_evaluate(f.name)
+        except ApiError as e:
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Error code: {e.status_code}. Error message: {e.message}"
+            ) from e
+        finally:
+            os.remove(f.name)
+        # A transaction Ogmios cannot decode comes back as a `fault`, with no `result`.
+        result = getattr(answer, "result", None)
+        if result is None:
+            fault = getattr(answer, "fault", answer)
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Error: {getattr(fault, 'string', fault)}"
+            )
         return_val = {}
         if not hasattr(result, "EvaluationResult"):
             raise TransactionFailedException(result)
         else:
             for k in vars(result.EvaluationResult):
-                return_val[k] = ExecutionUnits(
+                purpose, _, index = k.partition(":")
+                return_val[f"{_OGMIOS_PURPOSES.get(purpose, purpose)}:{index}"] = ExecutionUnits(
                     getattr(result.EvaluationResult, k).memory,
                     getattr(result.EvaluationResult, k).steps,
                 )

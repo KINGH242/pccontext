@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
+import cbor2
 import httpx2
 import pytest
 from gerowallet_nexus_client import AuthenticatedClient
@@ -21,6 +22,7 @@ from pycardano import (
     MultiHostName,
     NativeScript,
     PlutusV2Script,
+    RawCBOR,
     ScriptHash,
     SingleHostAddr,
     SingleHostName,
@@ -604,6 +606,22 @@ class TestUtxos:
         assert request.url.params["pageSize"] == "100"
         assert request.url.params["network"] == "CARDANO_PREPROD"
 
+    @pytest.mark.parametrize(
+        "datum",
+        ["d87980", "d8799f5f5840" + "ab" * 64 + "41cdffff"],
+        ids=["short", "chunked"],
+    )
+    def test_address_utxos_keep_inline_datum_bytes(self, datum):
+        """Re-encoding a datum would join the 64-byte chunks the ledger requires."""
+        tx_input, (address, coin) = cbor2.loads(bytes.fromhex(CBOR_HEX))
+        output = {0: address, 1: coin, 2: [1, cbor2.CBORTag(24, bytes.fromhex(datum))]}
+        row = {"txHash": TX_HASH, "txIndex": 0, "cborHex": cbor2.dumps([tx_input, output]).hex()}
+        chain, _ = make({"utxos": [row]})
+        (utxo,) = chain.utxos(ADDRESS)
+        assert utxo.output.datum == RawCBOR(bytes.fromhex(datum))
+        assert utxo.output.datum_hash is None
+        assert datum in utxo.output.to_cbor_hex()
+
     def test_a_utxo_whose_cbor_is_for_another_output_is_refused(self):
         chain, _ = make({"utxos": [{"txHash": SPENT_TX, "txIndex": 0, "cborHex": CBOR_HEX}]})
         with pytest.raises(NexusError, match="cborHex is for"):
@@ -677,9 +695,10 @@ class TestUtxos:
         with pytest.raises(NexusError, match="not a policy id"):
             chain.utxo(TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0))
 
-    def _with_script(self, script_type: str, cbor: bytes, digest: str) -> NexusChainContext:
+    def _with_script(self, script_type: str, cbor: bytes, digest: str, **extra: Any) -> NexusChainContext:
         rows = [dict(UTXOS_BY_INPUT[0], reference_script_hash=digest)]
-        chain, _ = make({"utxos_by_input": rows, "script": {"hash": digest, "type": script_type, "cbor": cbor.hex()}})
+        script = {"hash": digest, "type": script_type, **({"cbor": cbor.hex()} if cbor else {}), **extra}
+        chain, _ = make({"utxos_by_input": rows, "script": script})
         return chain
 
     def test_reference_scripts_are_checked_against_their_hash(self):
@@ -697,6 +716,17 @@ class TestUtxos:
         found = chain.utxo(TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0))
         assert found is not None
         assert found[0].output.script == native
+
+    def test_native_reference_script_arrives_as_json(self):
+        """Nexus's own shape: ``native``, with ``json`` and no ``cbor``."""
+        spent_input = TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0)
+        key = "b4e349518ac0cc027dfd8d362bda1edc2803b5184b032c0fa17faca5"
+        digest = "d09ef3041b6ad44c3a3371fe442ed0a147cff414582e0fe7f9caa9c1"
+        native = {"type": "all", "scripts": [{"type": "sig", "keyHash": key}, {"type": "before", "slot": 142419554}]}
+        chain = self._with_script("native", b"", digest, json=native)
+        assert str(script_hash(chain.utxo(spent_input)[0].output.script)) == digest
+        with pytest.raises(NexusError, match="hashes to"):
+            self._with_script("native", b"", "00" * 28, json=native).utxo(spent_input)
 
     def test_a_script_that_hashes_elsewhere_is_refused(self):
         plutus = PlutusV2Script(bytes.fromhex("4e4d01000033222220051200120011"))

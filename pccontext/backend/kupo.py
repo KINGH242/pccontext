@@ -13,6 +13,7 @@ from pycardano.governance import (
     GovActionId,
 )
 from pycardano.hash import DatumHash, ScriptHash
+from pycardano.nativescript import NativeScript
 from pycardano.network import Network
 from pycardano.plutus import (
     ExecutionUnits,
@@ -206,13 +207,20 @@ class KupoChainContextExtension(ChainContext):
                     elif script["language"] == "plutus:v1":
                         script = PlutusV1Script(bytes.fromhex(script["script"]))
                         script = _try_fix_script(script_hash, script)
+                    elif script["language"] == "native":
+                        script = NativeScript.from_cbor(script["script"])
                     else:
-                        raise ValueError("Unknown plutus script type")
+                        raise ValueError(f"Unknown script language {script['language']}")
 
                 datum = None
                 datum_hash = DatumHash.from_primitive(result["datum_hash"]) if result["datum_hash"] else None
-                if datum_hash and result.get("datum_type", "inline"):
+                # Kupo gives the hash of inline datums too, and can know the datum behind a
+                # hash. An output carries one or the other, never both.
+                if datum_hash and result.get("datum_type", "inline") == "inline":
                     datum = self._get_datum_from_kupo(result["datum_hash"])
+                    if datum is None:
+                        raise ValueError(f"Kupo has no datum for the inline datum of {tx_id}#{index}")
+                    datum_hash = None
 
                 if not result["value"]["assets"]:
                     tx_out = TransactionOutput(

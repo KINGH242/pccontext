@@ -1,3 +1,4 @@
+import os
 from decimal import Decimal
 from fractions import Fraction
 from types import SimpleNamespace
@@ -7,11 +8,13 @@ import cbor2
 import pytest
 from blockfrost import ApiError, ApiUrls
 from pycardano import (
+    ExecutionUnits,
     GovActionId,
     MultiHostName,
     PoolOperator,
     SingleHostAddr,
     SingleHostName,
+    TransactionFailedException,
     TransactionId,
     TransactionInput,
     Vote,
@@ -103,6 +106,65 @@ def test_blockfrost_chain_context(mock_api):
 
     chain_context = BlockFrostChainContext("project_id", base_url=ApiUrls.preview.value, network=Network.PREVIEW)
     assert chain_context.network == PyCardanoNetwork.TESTNET
+
+
+# -- Evaluation ------------------------------------------------------------
+
+
+class TestEvaluate:
+    def test_units(self, context):
+        units = SimpleNamespace(**{"spend:0": _ns({"memory": 1700, "steps": 476468})})
+        context.api.transaction_evaluate.return_value = SimpleNamespace(result=SimpleNamespace(EvaluationResult=units))
+        assert context.evaluate_tx_cbor("84a0") == {"spend:0": ExecutionUnits(1700, 476468)}
+
+    def test_units_are_keyed_by_pycardano_tag(self, context):
+        """Blockfrost and Demeter answer ``vote`` and ``propose``; the builder looks up the tag names."""
+        names = ["spend", "mint", "certificate", "publish", "withdrawal", "withdraw", "vote", "propose"]
+        units = SimpleNamespace(**{f"{name}:{i}": _ns({"memory": 1, "steps": 2}) for i, name in enumerate(names)})
+        context.api.transaction_evaluate.return_value = SimpleNamespace(result=SimpleNamespace(EvaluationResult=units))
+        assert list(context.evaluate_tx_cbor("84a0")) == [
+            "spend:0",
+            "mint:1",
+            "certificate:2",
+            "certificate:3",
+            "withdrawal:4",
+            "withdrawal:5",
+            "voting:6",
+            "proposing:7",
+        ]
+
+    def test_script_failure_raises(self, context):
+        context.api.transaction_evaluate.return_value = _ns({"result": {"EvaluationFailure": {"ScriptFailures": {}}}})
+        with pytest.raises(TransactionFailedException, match="ScriptFailures"):
+            context.evaluate_tx_cbor("84a0")
+
+    def test_undecodable_transaction_raises_with_the_reason(self, context):
+        context.api.transaction_evaluate.return_value = _ns({"fault": {"code": "client", "string": "Invalid request"}})
+        with pytest.raises(TransactionFailedException, match="Error: Invalid request"):
+            context.evaluate_tx_cbor("84a0")
+
+    def test_api_error_raises_and_leaves_no_file(self, context):
+        context.api.transaction_evaluate.side_effect = _api_error(500)
+        with pytest.raises(TransactionFailedException, match="500"):
+            context.evaluate_tx_cbor("84a0")
+        assert not os.path.exists(context.api.transaction_evaluate.call_args.args[0])
+
+
+# -- Epoch rollover --------------------------------------------------------
+
+
+@pytest.mark.parametrize("first", ["epoch", "protocol_param"])
+def test_every_property_refreshes_after_an_epoch_boundary(context, first):
+    """Whichever property notices the new epoch, the rest must follow it."""
+    with patch("pccontext.backend.blockfrost.ProtocolParameters.from_json"):
+        _ = context.protocol_param
+        context._epoch_info = _ns({"epoch": 500, "end_time": 0})
+        context.api.epoch_latest.return_value = _ns({"epoch": 501, "end_time": 1 << 40})
+        context.api.epoch_latest_parameters.reset_mock()
+        getattr(context, first)
+        assert context.epoch == 501
+        _ = context.protocol_param
+    context.api.epoch_latest_parameters.assert_called_once()
 
 
 # -- Chain tip ------------------------------------------------------------

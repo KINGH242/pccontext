@@ -6,8 +6,9 @@ import json
 import os
 import time
 from fractions import Fraction
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar, Union, cast
 
+import cbor2
 import httpx2
 import requests
 from gerowallet_nexus_client import AuthenticatedClient
@@ -194,6 +195,17 @@ def _hex_bytes(text: str, what: str) -> bytes:
         raise NexusError(f"Nexus {what} is not hex: {text!r}.") from e
 
 
+def _inline_datum(utxo_cbor: bytes) -> Optional[RawCBOR]:
+    """The inline datum of an ``[input, output]`` pair, byte for byte.
+
+    Decoding a datum and encoding it again can change its bytes: a byte string
+    over 64 bytes loses the chunks the ledger requires.
+    """
+    output = cbor2.loads(utxo_cbor)[1]
+    option = output.get(2) if isinstance(output, Mapping) else None
+    return RawCBOR(option[1].value) if option and option[0] == 1 else None
+
+
 def _fraction(value: Union[int, float, str], what: str) -> Fraction:
     """The exact decimal a JSON number was written as, as a fraction.
 
@@ -264,6 +276,9 @@ def _check_status(status: Optional[str]) -> None:
     """Reject a proposal status Nexus has not documented, as an unknown state."""
     if str(status or "LIVE").upper() not in ("LIVE", "ACTIVE", *_CONCLUDED_STATUSES):
         raise NexusError(f"Unknown Nexus governance action status {status!r}.")
+
+
+_AnyScript = Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
 
 
 class NexusChainContext(ChainContext):
@@ -626,10 +641,13 @@ class NexusChainContext(ChainContext):
             cbor = _hex_bytes(_required(row.cbor_hex, f"{what} cborHex"), f"{what} cborHex")
             try:
                 utxo = UTxO.from_cbor(cbor)
+                datum = _inline_datum(cbor)
             except Exception as e:
                 raise NexusError(f"Nexus {what} cborHex does not decode: {e}") from e
             if str(utxo.input.transaction_id) != tx_hash.lower() or utxo.input.index != index:
                 raise NexusError(f"Nexus {what}: cborHex is for {utxo.input.transaction_id}#{utxo.input.index}.")
+            if datum is not None:
+                utxo.output.datum = datum
             utxos.append(utxo)
         return utxos
 
@@ -692,7 +710,7 @@ class NexusChainContext(ChainContext):
         )
         return UTxO(tx_input, output), bool(_required(row.spent, f"{what} spent"))
 
-    def _script(self, script_hash_hex: str) -> Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]:
+    def _script(self, script_hash_hex: str) -> _AnyScript:
         """A reference script by hash, checked against that hash.
 
         Raises:
@@ -702,8 +720,14 @@ class NexusChainContext(ChainContext):
         what = f"script {script_hash_hex}"
         info = self._call(what, get_script_by_hash, script_hash_hex, network=self._net(GetScriptByHashNetwork))
         script_type = str(_required(info.type_, f"{what} type")).lower()
+        script: _AnyScript
+        native_json = info.to_dict().get("json")
+        if script_type in ("timelock", "native") and not _value(info.cbor) and native_json:
+            # Nexus gives native scripts as JSON, without their CBOR. The hash check below
+            # shows whether encoding it again gave the script on chain.
+            script = NativeScript.from_dict(native_json)
+            return self._checked_script(script, script_hash_hex)
         data = _hex_bytes(_required(info.cbor, f"{what} cbor"), f"{what} cbor")
-        script: Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
         if script_type in ("timelock", "native"):
             script = NativeScript.from_cbor(data)
         elif script_type == "plutusv1":
@@ -714,6 +738,11 @@ class NexusChainContext(ChainContext):
             script = PlutusV3Script(data)
         else:
             raise NexusError(f"Nexus {what} has unknown type {script_type!r}.")
+        return self._checked_script(script, script_hash_hex)
+
+    @staticmethod
+    def _checked_script(script: _AnyScript, script_hash_hex: str) -> _AnyScript:
+        """``script``, or a :class:`NexusError` when it does not hash to ``script_hash_hex``."""
         actual = str(script_hash(script))
         if actual != script_hash_hex.lower():
             raise NexusError(f"Nexus script hashes to {actual}, not the requested {script_hash_hex}.")

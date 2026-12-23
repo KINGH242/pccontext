@@ -7,7 +7,6 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-import cbor2
 import koios_python
 import requests
 from pycardano import (
@@ -80,6 +79,17 @@ from pccontext.models import (
     StakePoolVote,
 )
 
+#: Ogmios's redeemer purposes that pycardano's transaction builder looks up under other names.
+_OGMIOS_PURPOSES = {
+    "publish": "certificate",
+    "withdraw": "withdrawal",
+    "vote": "voting",
+    "propose": "proposing",
+}
+
+KOIOS_PAGE_SIZE = 1000
+"""The most rows Koios returns for one request."""
+
 
 class KoiosChainContext(ChainContext):
     """A `Koios <https://api.koios.rest/>`_ API wrapper for the client code to interact with.
@@ -145,7 +155,12 @@ class KoiosChainContext(ChainContext):
     def _check_epoch_and_update(self):
         if int(time.time()) < self._epoch_info["end_time"]:
             return False
-        self._epoch_info = self.api.get_tip()[0]["epoch_no"]
+        epoch: int = self.api.get_tip()[0]["epoch_no"]
+        self._epoch_info = self.api.get_epoch_info(epoch_no=epoch)[0]
+        self._epoch = epoch
+        # Whichever property notices the rollover, the others must refresh too.
+        self._genesis_param = None
+        self._protocol_param = None
         return True
 
     @property
@@ -154,9 +169,9 @@ class KoiosChainContext(ChainContext):
 
     @property
     def epoch(self) -> int:
-        if not self._epoch or self._check_epoch_and_update():
-            new_epoch: int = self.api.get_tip()[0]["epoch_no"]
-            self._epoch = new_epoch
+        self._check_epoch_and_update()
+        if self._epoch is None:
+            self._epoch = int(self.api.get_tip()[0]["epoch_no"])
         return self._epoch
 
     @property
@@ -190,29 +205,58 @@ class KoiosChainContext(ChainContext):
         Returns:
             Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
         """
+        # Koios's ``bytes`` are already in the form the script hash is taken over;
+        # decoding them any further would change the hash.
         script_type = reference_script["type"]
         if script_type == "plutusV1":
-            return PlutusV1Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV1Script(bytes.fromhex(reference_script["bytes"]))
         elif script_type == "plutusV2":
-            return PlutusV2Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV2Script(bytes.fromhex(reference_script["bytes"]))
         elif script_type == "plutusV3":
-            return PlutusV3Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV3Script(bytes.fromhex(reference_script["bytes"]))
         else:
             return NativeScript.from_dict(reference_script["value"])
 
     def _utxos(self, address: str) -> List[UTxO]:
-        utxos: List[UTxO] = []
+        """Get every UTxO at an address.
 
-        try:
-            results = self.api.get_address_utxos([address], extended=True)
-        except RequestException as e:
-            logger.error(f"Failed to get UTxOs for address {address}. Error: {e}")
-            return utxos
+        Raises:
+            :class:`RequestException`: When the query fails.
+            ValueError: When Koios answers with something other than rows.
+        """
+        rows: List[JsonDict] = []
+        last: Optional[Tuple[str, int]] = None
+        while True:
+            page = self._address_utxos_page(address, last)
+            if not isinstance(page, list):
+                raise ValueError(f"Koios did not return the UTxOs of {address}: {page}")
+            rows.extend(page)
+            if len(page) < KOIOS_PAGE_SIZE:
+                return [self._utxo_from_result(row, address) for row in rows]
+            previous, last = last, (page[-1]["tx_hash"], int(page[-1]["tx_index"]))
+            if last == previous:
+                raise ValueError(f"Koios repeated a page of the UTxOs of {address}")
 
-        for result in results:
-            utxos.append(self._utxo_from_result(result, address))
+    def _address_utxos_page(self, address: str, after: Optional[Tuple[str, int]]) -> Any:
+        """The next rows of an address's UTxOs, following the output ``after``.
 
-        return utxos
+        koios-python asks for pages with a ``Range`` header, which Koios ignores on this
+        endpoint: every range gives the first 1000 rows. Continuing from the last output,
+        rather than from a row number, keeps an output spent or created between two pages
+        from moving the others across the boundary.
+        """
+        params: Dict[str, Any] = {"order": "tx_hash,tx_index", "limit": KOIOS_PAGE_SIZE}
+        if after is not None:
+            tx_hash, index = after
+            params["or"] = f"(tx_hash.gt.{tx_hash},and(tx_hash.eq.{tx_hash},tx_index.gt.{index}))"
+        response = requests.post(
+            f"{str(self._endpoint).rstrip('/')}/address_utxos",
+            params=params,
+            json={"_addresses": [address], "_extended": True},
+            headers={"Authorization": f"Bearer {self._api_key}"} if self._api_key else {},
+            timeout=60,
+        )
+        return response.json()
 
     def _utxo_from_result(self, result: JsonDict, address: Optional[str] = None) -> UTxO:
         """Build a UTxO from one Koios result row.
@@ -237,8 +281,8 @@ class KoiosChainContext(ChainContext):
         multi_assets = MultiAsset()
         for item in result["asset_list"]:
             # The utxo contains Multi-asset
-            policy_id = ScriptHash(item["policy_id"])
-            asset_name = AssetName(item["asset_name"])
+            policy_id = ScriptHash(bytes.fromhex(item["policy_id"]))
+            asset_name = AssetName(bytes.fromhex(item["asset_name"] or ""))
 
             if policy_id not in multi_assets:
                 multi_assets[policy_id] = Asset()
@@ -254,7 +298,10 @@ class KoiosChainContext(ChainContext):
         datum = None
 
         if result.get("inline_datum") is not None:
-            datum = RawCBOR(bytes.fromhex(result["inline_datum"]))
+            # Koios sends {"bytes": <CBOR hex>, "value": <decoded JSON>}. Plain hex is
+            # accepted too, for callers that already flatten the row themselves.
+            inline_datum = result["inline_datum"]
+            datum = RawCBOR(bytes.fromhex(inline_datum["bytes"] if isinstance(inline_datum, dict) else inline_datum))
 
         script = None
 
@@ -309,19 +356,35 @@ class KoiosChainContext(ChainContext):
         if isinstance(cbor, bytes):
             cbor = cbor.hex()
 
-        params = {"transaction": {"cbor": cbor}}
-        result = self.api.query(
-            "evaluateTransaction",
-            params,
-        )
+        # koios-python's query() drops the parameters and posts to the wrong URL,
+        # so call Koios's Ogmios endpoint directly.
+        url = f"{str(self._endpoint).rstrip('/')}/ogmios"
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        payload = {
+            "jsonrpc": "2.0",
+            "method": "evaluateTransaction",
+            "params": {"transaction": {"cbor": cbor}},
+        }
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=30)
+        except RequestException as e:
+            raise TransactionFailedException(f"Failed to evaluate transaction. Error: {e}") from e
+        try:
+            answer = response.json()
+        except ValueError as e:
+            # Koios explains some refusals, such as an expired API key, in plain text
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Koios answered HTTP {response.status_code}: {response.text[:200]}"
+            ) from e
+        if not isinstance(answer, dict) or "result" not in answer:
+            error = answer.get("error", answer) if isinstance(answer, dict) else answer
+            raise TransactionFailedException(f"Failed to evaluate transaction. Error: {error}")
 
         result_dict = {}
 
-        for res in result:
+        for res in answer["result"]:
             purpose = res["validator"]["purpose"]
-            # Hotfix: this purpose has been renamed in the latest version of Ogmios
-            if purpose == "withdraw":
-                purpose = "withdrawal"
+            purpose = _OGMIOS_PURPOSES.get(purpose, purpose)
             result_dict[f"{purpose}:{res['validator']['index']}"] = ExecutionUnits(
                 mem=res["budget"]["memory"],
                 steps=res["budget"]["cpu"],
@@ -384,7 +447,7 @@ class KoiosChainContext(ChainContext):
             List[PoolOperator]: The registered pools.
         """
         try:
-            results = self.api.get_pool_list()
+            results = self._paginate(lambda rng: self.api.get_pool_list(content_range=rng))
         except RequestException as e:
             logger.error(f"Failed to get the pool list. Error: {e}")
             raise
@@ -392,7 +455,8 @@ class KoiosChainContext(ChainContext):
         pools = []
         for result in results:
             pool_id_hex = result.get("pool_id_hex")
-            if pool_id_hex:
+            # Koios lists retired pools too.
+            if pool_id_hex and result.get("pool_status") != "retired":
                 pools.append(PoolOperator(PoolKeyHash(bytes.fromhex(pool_id_hex))))
         return pools
 
@@ -691,11 +755,21 @@ class KoiosChainContext(ChainContext):
 
         Returns:
             List[JsonDict]: Every row, in the order Koios returned them.
+
+        Raises:
+            ValueError: When Koios answers a page with something other than rows, or
+                koios-python gives up on it and returns nothing. Taking that for the
+                last page would drop the rest without a word. Also when a page repeats
+                the one before, which would never end.
         """
         rows: List[JsonDict] = []
         start = 0
         while True:
-            page = query(f"{start}-{start + page_size - 1}") or []
+            page = query(f"{start}-{start + page_size - 1}")
+            if not isinstance(page, list):
+                raise ValueError(f"Koios did not return rows {start}-{start + page_size - 1}: {page}")
+            if page and rows[-len(page) :] == page:
+                raise ValueError(f"Koios repeated its rows for {start}-{start + page_size - 1}")
             rows.extend(page)
             if len(page) < page_size:
                 return rows

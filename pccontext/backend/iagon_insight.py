@@ -3,7 +3,7 @@
 import hashlib
 import os
 from fractions import Fraction
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 import cbor2
 import httpx2
@@ -84,6 +84,7 @@ from pycardano import Network as PyCardanoNetwork
 from pycardano import ProtocolParameters as PyCardanoProtocolParameters
 
 from pccontext.backend import ChainContext
+from pccontext.backend._reference_scripts import ReferenceScripts
 from pccontext.enums import DRepStatus, Era, Network, PoolStatus
 from pccontext.exceptions import IagonInsightError, PoolMetadataError, UnsupportedNetworkError
 from pccontext.models import (
@@ -151,6 +152,7 @@ class _Reply(NamedTuple):
     status_code: int
     content: bytes
     parsed: Any
+    retry_after: Optional[str] = None
 
 
 class IagonInsightChainContext(ChainContext):
@@ -209,6 +211,7 @@ class IagonInsightChainContext(ChainContext):
                 )
             client = AuthenticatedClient(base_url=base_url, token=key)
         self.client = client
+        self._reference_scripts = ReferenceScripts(lambda script_hash: self._script(script_hash))
         self._genesis_param: Optional[GenesisParameters] = None
         self._protocol_param: Optional[Tuple[int, ProtocolParameters]] = None
 
@@ -251,7 +254,7 @@ class IagonInsightChainContext(ChainContext):
             raise IagonInsightError(f"Iagon Insight request failed: {e}") from e
         status = int(response.status_code)
         if status != 200:
-            return _Reply(status, response.content, None)
+            return _Reply(status, response.content, None, response.headers.get("Retry-After"))
         try:
             parsed = endpoint._build_response(client=self.client, response=response).parsed
         except (KeyError, TypeError, ValueError) as e:
@@ -275,7 +278,9 @@ class IagonInsightChainContext(ChainContext):
         parsed = response.parsed
         if response.status_code != 200 or parsed is None or not hasattr(parsed, "data"):
             raise IagonInsightError(
-                f"Iagon Insight {what} failed: HTTP {int(response.status_code)} {response.content.decode(errors='replace')}"
+                f"Iagon Insight {what} failed: HTTP {int(response.status_code)} {response.content.decode(errors='replace')}",
+                status_code=int(response.status_code),
+                retry_after=response.retry_after,
             )
         return parsed.to_dict().get("data")
 
@@ -432,7 +437,9 @@ class IagonInsightChainContext(ChainContext):
         else:
             raise IagonInsightError(f"Iagon Insight {what}: unknown datum_type {datum_type}")
 
-        script = self._script(row["script_hash"]) if row.get("script_hash") else None
+        script = None
+        if row.get("script_hash"):
+            script = self._reference_scripts.read([row["script_hash"]])[row["script_hash"]]
 
         return UTxO(
             TransactionInput.from_primitive([tx_hash, index]),
@@ -452,6 +459,8 @@ class IagonInsightChainContext(ChainContext):
                 f"UTxOs of {address}", get_utxos_address_address, address, limit=limit, offset=offset, cbor=True
             ),
         )
+        # Read together here, so that `_utxo` finds them already read.
+        self._reference_scripts.read(row["script_hash"] for row in rows if row.get("script_hash"))
         return [
             self._utxo(
                 self._required(row.get("transaction_id"), "a UTxO's transaction_id"),
@@ -485,7 +494,28 @@ class IagonInsightChainContext(ChainContext):
             return None
         address = self._required(row.get("address"), f"output {tx_hash}#{index}'s address")
         utxo = self._utxo(tx_hash, index, address, row)
+        if utxo.output.script is None:
+            # Unlike an address's UTxO list, this endpoint says nothing about
+            # reference scripts, so read the output from the transaction itself.
+            utxo.output.script = self._script_in_transaction(tx_hash, index)
         return utxo, self._is_spent(tx_hash, index, address)
+
+    def _script_in_transaction(self, tx_hash: str, index: int) -> Optional[Script]:
+        """The reference script output ``index`` carries in the transaction's CBOR."""
+        body = cbor2.loads(self.transaction_cbor(tx_hash))[0]
+        outputs = body[1]
+        # A failed transaction's collateral return comes after its regular outputs.
+        output = outputs[index] if index < len(outputs) else body.get(16)
+        # Outputs from before Babbage are arrays, which cannot hold a script.
+        if not isinstance(output, Mapping) or 3 not in output:
+            return None
+        language, script = cbor2.loads(output[3].value)
+        if language == 0:
+            return NativeScript.from_primitive(script)
+        plutus = {1: PlutusV1Script, 2: PlutusV2Script, 3: PlutusV3Script}.get(language)
+        if plutus is None:
+            raise IagonInsightError(f"Output {tx_hash}#{index} has a reference script of unknown language {language}")
+        return plutus(script)
 
     def _is_spent(self, tx_hash: str, index: int, address: str) -> bool:
         tx = self._data(f"transaction {tx_hash}", get_tx_tx_hash, tx_hash) or {}

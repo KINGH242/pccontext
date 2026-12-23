@@ -368,7 +368,7 @@ class CardanoCliChainContext(ChainContext):
         elif script_type == "PlutusScriptV3":
             return PlutusV3Script(_plutus_bytes(script_json["cborHex"]))
         else:
-            return NativeScript.from_dict(script_json)
+            return NativeScript.from_cbor(script_json["cborHex"])
 
     def _utxos(self, address: str) -> List[UTxO]:
         """Get all UTxOs associated with an address.
@@ -430,7 +430,11 @@ class CardanoCliChainContext(ChainContext):
 
         datum: Optional[Datum] = None
 
-        if utxo.get("datum"):
+        if utxo.get("inlineDatumRaw"):
+            # The bytes on chain. Encoding `inlineDatum`'s JSON again can give others,
+            # and with them another datum hash.
+            datum = RawCBOR(bytes.fromhex(utxo["inlineDatumRaw"]))
+        elif utxo.get("datum"):
             datum = RawCBOR(bytes.fromhex(utxo["datum"]))
         elif utxo.get("inlineDatumhash"):
             datum = RawPlutusData.from_dict(utxo["inlineDatum"])
@@ -670,7 +674,10 @@ class CardanoCliChainContext(ChainContext):
         if isinstance(cbor, bytes):
             cbor = cbor.hex()
 
-        redeemer_keys = self._redeemer_keys(cbor)
+        try:
+            redeemer_keys = self._redeemer_keys(cbor)
+        except Exception as err:
+            raise TransactionFailedException(f"Failed to evaluate transaction: it does not decode. {err}") from err
         if not redeemer_keys:
             return {}
 

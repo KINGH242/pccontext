@@ -143,7 +143,7 @@ _MAX_PAGES = 1000
 _ADMIN_PORT = 10000
 
 #: Ogmios' names for script purposes, where they differ from pycardano's redeemer tags.
-_OGMIOS_PURPOSES = {"withdraw": "withdrawal", "publish": "certificate"}
+_OGMIOS_PURPOSES = {"withdraw": "withdrawal", "publish": "certificate", "vote": "voting", "propose": "proposing"}
 """Hard stop on pagination, so a misbehaving endpoint cannot loop forever."""
 
 _ERA_BY_INDEX: Dict[int, Era] = {

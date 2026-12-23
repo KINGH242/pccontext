@@ -1,16 +1,24 @@
+import hashlib
+import json
+import re
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from pycardano import (
     DRep,
+    ExecutionUnits,
     GovActionId,
     MultiHostName,
     Network,
+    RedeemerTag,
     SingleHostAddr,
     SingleHostName,
+    TransactionFailedException,
     TransactionInput,
     Vote,
+    script_hash,
 )
 
 from pccontext.backend.koios import KoiosChainContext
@@ -162,8 +170,234 @@ class TestUtxo:
         with patch("koios_python.URLs.get_utxo_info", return_value=[]):
             assert chain_context.utxo(TransactionInput.from_primitive([self.UTXO_ROW["tx_hash"], 0])) is None
 
+    def _output(self, chain_context, **fields):
+        row = dict(self.UTXO_ROW, **fields)
+        with patch("koios_python.URLs.get_utxo_info", return_value=[row]):
+            utxo, _ = chain_context.utxo(TransactionInput.from_primitive([row["tx_hash"], 0]))
+        return utxo.output
+
+    def test_inline_datum_object(self, chain_context):
+        """Koios sends the inline datum as an object, not a hex string."""
+        output = self._output(
+            chain_context,
+            datum_hash="75853022e339388a1dc92cae7d4f1485d145b850d76ee504cdb9a30a78b0d271",
+            inline_datum={"bytes": "d8799f01ff", "value": {"constructor": 0, "fields": [{"int": 1}]}},
+        )
+        assert output.datum.cbor == bytes.fromhex("d8799f01ff")
+        assert output.datum_hash is None
+
+    def test_inline_datum_already_flattened_to_hex(self, chain_context):
+        output = self._output(chain_context, inline_datum="d8799f01ff")
+        assert output.datum.cbor == bytes.fromhex("d8799f01ff")
+
+    @pytest.mark.parametrize("version", [1, 2, 3])
+    def test_plutus_reference_script_keeps_its_hash(self, chain_context, version):
+        script = "4d01000033222220051200120011"
+        on_chain = hashlib.blake2b(bytes([version]) + bytes.fromhex(script), digest_size=28).hexdigest()
+        output = self._output(
+            chain_context,
+            reference_script={"hash": on_chain, "type": f"plutusV{version}", "bytes": script, "value": None},
+        )
+        assert script_hash(output.script).payload.hex() == on_chain
+
+    @pytest.mark.parametrize("asset_name", ["74534f4c", "", None])
+    def test_native_assets(self, chain_context, asset_name):
+        """Policy ids and asset names arrive as hex; an unnamed token has none."""
+        policy_id = "e16c2dc8ae937e8d3790c7fd7168d7b994621ba14ca11415f39fed72"
+        output = self._output(
+            chain_context,
+            asset_list=[{"policy_id": policy_id, "asset_name": asset_name, "quantity": "2343242"}],
+        )
+        assert output.amount.multi_asset.to_primitive() == {
+            bytes.fromhex(policy_id): {bytes.fromhex(asset_name or ""): 2343242}
+        }
+
+    @staticmethod
+    def _address_utxos(rows, honours_filter=True):
+        """Koios's ``/address_utxos``, which pages by URL and ignores a ``Range`` header.
+
+        ``rows`` is read at every request, so a test can change it between pages.
+        """
+
+        def key(row):
+            return row["tx_hash"], row["tx_index"]
+
+        def post(url, params, json, **_):
+            assert url.endswith("/address_utxos")
+            assert json["_extended"] is True
+            found = sorted(rows, key=key) if params.get("order") == "tx_hash,tx_index" else rows[::-1]
+            if honours_filter and "or" in params:
+                match = re.fullmatch(
+                    r"\(tx_hash\.gt\.(\w+),and\(tx_hash\.eq\.(\w+),tx_index\.gt\.(\d+)\)\)", params["or"]
+                )
+                assert match and match[1] == match[2]
+                found = [row for row in found if key(row) > (match[1], int(match[3]))]
+            return Mock(json=lambda: found[: params["limit"]])
+
+        return patch("pccontext.backend.koios.requests.post", side_effect=post)
+
+    def test_utxos_survive_a_change_between_pages(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(1500)]
+        with self._address_utxos(rows) as post:
+            answer = post.side_effect
+
+            def spend_one_after_the_first_page(*args, **kwargs):
+                response = answer(*args, **kwargs)
+                page = response.json()
+                if post.call_count == 1:
+                    del rows[0]
+                return Mock(json=lambda: page)
+
+            post.side_effect = spend_one_after_the_first_page
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [u.input.index for u in utxos] == list(range(1500))
+
+    def test_utxos_page_ends_inside_a_transaction(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_hash=f"{tx:064x}", tx_index=i) for tx in range(300) for i in range(7)]
+        with self._address_utxos(rows):
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [(str(u.input.transaction_id), u.input.index) for u in utxos] == [
+            (row["tx_hash"], row["tx_index"]) for row in rows
+        ]
+
+    def test_utxos_refuse_an_error_body(self, chain_context):
+        error = Mock(json=lambda: {"code": "57014", "message": "canceling statement"})
+        with patch("pccontext.backend.koios.requests.post", return_value=error):
+            with pytest.raises(ValueError, match="canceling statement"):
+                chain_context.utxos(self.UTXO_ROW["address"])
+
+    @pytest.mark.parametrize("count", [0, 999, 1000, 1475, 2000])
+    def test_utxos_reads_every_page(self, chain_context, count):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(count)]
+        with self._address_utxos(rows) as post:
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [u.input.index for u in utxos] == list(range(count))
+        assert post.call_count == count // 1000 + 1
+
+    def test_a_repeated_page_ends_in_an_error(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(1000)]
+        with self._address_utxos(rows, honours_filter=False), pytest.raises(ValueError, match="repeated"):
+            chain_context.utxos(self.UTXO_ROW["address"])
+
+    def test_address_utxos_share_the_same_parsing(self, chain_context):
+        row = dict(self.UTXO_ROW, inline_datum={"bytes": "d87980", "value": {"constructor": 0, "fields": []}})
+        with self._address_utxos([row]):
+            utxos = chain_context.utxos(row["address"])
+        assert [u.output.datum.cbor.hex() for u in utxos] == ["d87980"]
+
+
+class TestEpochRollover:
+    @pytest.mark.parametrize("first", ["epoch", "protocol_param"])
+    def test_every_property_refreshes(self, chain_context, first):
+        """Whichever property notices the new epoch, the rest must follow it."""
+        chain_context._epoch_info = {"end_time": 0}
+        chain_context._protocol_param = Mock()
+        with (
+            patch("koios_python.URLs.get_tip", return_value=[dict(TIP, epoch_no=654)]),
+            patch("koios_python.URLs.get_epoch_info", return_value=[{"epoch_no": 654, "end_time": 99999999999}]),
+            patch("koios_python.URLs.get_epoch_params", return_value=[{}]) as params,
+            patch("pccontext.backend.koios.ProtocolParameters.from_json"),
+        ):
+            getattr(chain_context, first)
+            assert chain_context.epoch == 654
+            _ = chain_context.protocol_param
+        params.assert_called_once_with(epoch_no=654)
+
+
+class TestEvaluate:
+    RESULT = [
+        {"validator": {"purpose": "spend", "index": 0}, "budget": {"memory": 1700, "cpu": 476468}},
+        {"validator": {"purpose": "withdraw", "index": 1}, "budget": {"memory": 1, "cpu": 2}},
+    ]
+
+    @staticmethod
+    def _answer(body, status=200):
+        response = requests.Response()
+        response.status_code = status
+        response._content = body.encode()
+        return response
+
+    @pytest.mark.parametrize("api_key,headers", [(None, {}), ("key", {"Authorization": "Bearer key"})])
+    @pytest.mark.parametrize("cbor", ["84a0", bytes.fromhex("84a0")])
+    def test_posts_the_transaction_once(self, chain_context, api_key, headers, cbor):
+        chain_context._api_key = api_key
+        body = json.dumps({"jsonrpc": "2.0", "result": self.RESULT})
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body)) as post:
+            units = chain_context.evaluate_tx_cbor(cbor)
+        post.assert_called_once_with(
+            "https://api.koios.rest/api/v1/ogmios",
+            json={
+                "jsonrpc": "2.0",
+                "method": "evaluateTransaction",
+                "params": {"transaction": {"cbor": "84a0"}},
+            },
+            headers=headers,
+            timeout=30,
+        )
+        assert units == {
+            "spend:0": ExecutionUnits(mem=1700, steps=476468),
+            "withdrawal:1": ExecutionUnits(mem=1, steps=2),
+        }
+
+    @pytest.mark.parametrize(
+        "body,status,reason",
+        [
+            ('{"error": {"code": 3010, "message": "Some scripts failed"}}', 400, "Some scripts failed"),
+            ("<html>404</html>", 404, "HTTP 404"),
+            ("Subscription expired, Please renew your token", 403, "Subscription expired"),
+            ("[]", 200, "Failed to evaluate"),
+        ],
+    )
+    def test_bad_answers_raise_without_retrying(self, chain_context, body, status, reason):
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body, status)) as post:
+            with pytest.raises(TransactionFailedException, match=reason):
+                chain_context.evaluate_tx_cbor("84a0")
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize("tag", list(RedeemerTag))
+    def test_units_are_keyed_by_pycardano_tag(self, chain_context, tag):
+        """The transaction builder looks units up as ``<tag name>:<index>``."""
+        ogmios = {
+            RedeemerTag.CERTIFICATE: "publish",
+            RedeemerTag.WITHDRAWAL: "withdraw",
+            RedeemerTag.VOTING: "vote",
+            RedeemerTag.PROPOSING: "propose",
+        }.get(tag, tag.name.lower())
+        row = {"validator": {"purpose": ogmios, "index": 0}, "budget": {"memory": 1, "cpu": 2}}
+        body = json.dumps({"jsonrpc": "2.0", "result": [row]})
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body)):
+            assert list(chain_context.evaluate_tx_cbor("84a0")) == [f"{tag.name.lower()}:0"]
+
+    def test_timeout_raises_without_retrying(self, chain_context):
+        with patch("pccontext.backend.koios.requests.post", side_effect=requests.Timeout("slow")) as post:
+            with pytest.raises(TransactionFailedException, match="slow"):
+                chain_context.evaluate_tx_cbor("84a0")
+        assert post.call_count == 1
+
 
 class TestStakePools:
+    def test_stake_pools_leaves_out_retired_pools(self, chain_context):
+        statuses = ["registered", "retiring", "retired"]
+        rows = [{"pool_id_hex": f"{i:056x}", "pool_status": status} for i, status in enumerate(statuses)]
+        with patch("koios_python.URLs.get_pool_list", return_value=rows):
+            pools = chain_context.stake_pools()
+        assert [pool.pool_key_hash.payload.hex() for pool in pools] == [f"{0:056x}", f"{1:056x}"]
+
+    def test_stake_pools_reads_every_page(self, chain_context):
+        def pages(content_range="0-999"):
+            first, last = map(int, content_range.split("-"))
+            return [{"pool_id_hex": f"{i:056x}"} for i in range(2500)][first : last + 1]
+
+        with patch("koios_python.URLs.get_pool_list", side_effect=pages):
+            assert len(chain_context.stake_pools()) == 2500
+
+    @pytest.mark.parametrize("failure", [None, {"code": "57014", "message": "canceling statement"}])
+    def test_a_failed_page_is_not_taken_for_the_last(self, chain_context, failure):
+        full = [{"pool_id_hex": f"{i:056x}"} for i in range(1000)]
+        with patch("koios_python.URLs.get_pool_list", side_effect=[full, failure]):
+            with pytest.raises(ValueError, match="rows 1000-1999"):
+                chain_context.stake_pools()
+
     def test_stake_pools(self, chain_context):
         with patch("koios_python.URLs.get_pool_list", return_value=[POOL_INFO]):
             pools = chain_context.stake_pools()

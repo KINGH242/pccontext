@@ -347,7 +347,9 @@ class OgmiosChainContext(ChainContext):
             else None
         )
         decentralization_param: Any = (
-            Fraction(params.federated_block_production_ratio) if params.federated_block_production_ratio else None
+            Fraction(params.federated_block_production_ratio)
+            if params.federated_block_production_ratio is not None
+            else None
         )
 
         return ProtocolParameters(

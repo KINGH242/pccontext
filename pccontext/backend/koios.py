@@ -215,18 +215,31 @@ class KoiosChainContext(ChainContext):
             return NativeScript.from_dict(reference_script["value"])
 
     def _utxos(self, address: str) -> List[UTxO]:
-        utxos: List[UTxO] = []
+        """Get every UTxO at an address.
 
-        try:
-            results = self.api.get_address_utxos([address], extended=True)
-        except RequestException as e:
-            logger.error(f"Failed to get UTxOs for address {address}. Error: {e}")
-            return utxos
+        Raises:
+            :class:`RequestException`: When the query fails.
+            ValueError: When Koios answers with something other than rows.
+        """
+        rows = self._paginate(lambda rng: self._address_utxos_page(address, rng))
+        return [self._utxo_from_result(row, address) for row in rows]
 
-        for result in results:
-            utxos.append(self._utxo_from_result(result, address))
+    def _address_utxos_page(self, address: str, content_range: str) -> Any:
+        """The rows ``content_range`` names of an address's UTxOs.
 
-        return utxos
+        koios-python asks for them with a ``Range`` header, which Koios ignores on this
+        endpoint: every range gives the first 1000 rows. ``limit`` and ``offset`` work, and
+        a fixed order keeps rows from moving between pages.
+        """
+        first, last = map(int, content_range.split("-"))
+        response = requests.post(
+            f"{str(self._endpoint).rstrip('/')}/address_utxos",
+            params={"order": "tx_hash,tx_index", "limit": last - first + 1, "offset": first},
+            json={"_addresses": [address], "_extended": True},
+            headers={"Authorization": f"Bearer {self._api_key}"} if self._api_key else {},
+            timeout=60,
+        )
+        return response.json()
 
     def _utxo_from_result(self, result: JsonDict, address: Optional[str] = None) -> UTxO:
         """Build a UTxO from one Koios result row.
@@ -417,7 +430,7 @@ class KoiosChainContext(ChainContext):
             List[PoolOperator]: The registered pools.
         """
         try:
-            results = self.api.get_pool_list()
+            results = self._paginate(lambda rng: self.api.get_pool_list(content_range=rng))
         except RequestException as e:
             logger.error(f"Failed to get the pool list. Error: {e}")
             raise
@@ -425,7 +438,8 @@ class KoiosChainContext(ChainContext):
         pools = []
         for result in results:
             pool_id_hex = result.get("pool_id_hex")
-            if pool_id_hex:
+            # Koios lists retired pools too.
+            if pool_id_hex and result.get("pool_status") != "retired":
                 pools.append(PoolOperator(PoolKeyHash(bytes.fromhex(pool_id_hex))))
         return pools
 
@@ -724,11 +738,21 @@ class KoiosChainContext(ChainContext):
 
         Returns:
             List[JsonDict]: Every row, in the order Koios returned them.
+
+        Raises:
+            ValueError: When Koios answers a page with something other than rows, or
+                koios-python gives up on it and returns nothing. Taking that for the
+                last page would drop the rest without a word. Also when a page repeats
+                the one before, which would never end.
         """
         rows: List[JsonDict] = []
         start = 0
         while True:
-            page = query(f"{start}-{start + page_size - 1}") or []
+            page = query(f"{start}-{start + page_size - 1}")
+            if not isinstance(page, list):
+                raise ValueError(f"Koios did not return rows {start}-{start + page_size - 1}: {page}")
+            if page and rows[-len(page) :] == page:
+                raise ValueError(f"Koios repeated its rows for {start}-{start + page_size - 1}")
             rows.extend(page)
             if len(page) < page_size:
                 return rows

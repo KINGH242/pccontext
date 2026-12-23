@@ -211,9 +211,34 @@ class TestUtxo:
             bytes.fromhex(policy_id): {bytes.fromhex(asset_name or ""): 2343242}
         }
 
+    @staticmethod
+    def _address_utxos(rows, honours_offset=True):
+        """Koios's ``/address_utxos``, which pages by URL and ignores a ``Range`` header."""
+
+        def post(url, params, json, **_):
+            assert url.endswith("/address_utxos")
+            assert json["_extended"] is True
+            first = params["offset"] if honours_offset else 0
+            return Mock(json=lambda: rows[first : first + params["limit"]])
+
+        return patch("pccontext.backend.koios.requests.post", side_effect=post)
+
+    @pytest.mark.parametrize("count", [0, 999, 1000, 1475, 2000])
+    def test_utxos_reads_every_page(self, chain_context, count):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(count)]
+        with self._address_utxos(rows) as post:
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [u.input.index for u in utxos] == list(range(count))
+        assert post.call_count == count // 1000 + 1
+
+    def test_a_repeated_page_ends_in_an_error(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(1000)]
+        with self._address_utxos(rows, honours_offset=False), pytest.raises(ValueError, match="repeated"):
+            chain_context.utxos(self.UTXO_ROW["address"])
+
     def test_address_utxos_share_the_same_parsing(self, chain_context):
         row = dict(self.UTXO_ROW, inline_datum={"bytes": "d87980", "value": {"constructor": 0, "fields": []}})
-        with patch("koios_python.URLs.get_address_utxos", return_value=[row]):
+        with self._address_utxos([row]):
             utxos = chain_context.utxos(row["address"])
         assert [u.output.datum.cbor.hex() for u in utxos] == ["d87980"]
 
@@ -308,6 +333,27 @@ class TestEvaluate:
 
 
 class TestStakePools:
+    def test_stake_pools_leaves_out_retired_pools(self, chain_context):
+        statuses = ["registered", "retiring", "retired"]
+        rows = [{"pool_id_hex": f"{i:056x}", "pool_status": status} for i, status in enumerate(statuses)]
+        with patch("koios_python.URLs.get_pool_list", return_value=rows):
+            assert len(chain_context.stake_pools()) == 2
+
+    def test_stake_pools_reads_every_page(self, chain_context):
+        def pages(content_range="0-999"):
+            first, last = map(int, content_range.split("-"))
+            return [{"pool_id_hex": f"{i:056x}"} for i in range(2500)][first : last + 1]
+
+        with patch("koios_python.URLs.get_pool_list", side_effect=pages):
+            assert len(chain_context.stake_pools()) == 2500
+
+    @pytest.mark.parametrize("failure", [None, {"code": "57014", "message": "canceling statement"}])
+    def test_a_failed_page_is_not_taken_for_the_last(self, chain_context, failure):
+        full = [{"pool_id_hex": f"{i:056x}"} for i in range(1000)]
+        with patch("koios_python.URLs.get_pool_list", side_effect=[full, failure]):
+            with pytest.raises(ValueError, match="rows 1000-1999"):
+                chain_context.stake_pools()
+
     def test_stake_pools(self, chain_context):
         with patch("koios_python.URLs.get_pool_list", return_value=[POOL_INFO]):
             pools = chain_context.stake_pools()

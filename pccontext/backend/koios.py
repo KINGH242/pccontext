@@ -7,7 +7,6 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-import cbor2
 import koios_python
 import requests
 from pycardano import (
@@ -190,13 +189,15 @@ class KoiosChainContext(ChainContext):
         Returns:
             Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
         """
+        # Koios's ``bytes`` are already in the form the script hash is taken over;
+        # decoding them any further would change the hash.
         script_type = reference_script["type"]
         if script_type == "plutusV1":
-            return PlutusV1Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV1Script(bytes.fromhex(reference_script["bytes"]))
         elif script_type == "plutusV2":
-            return PlutusV2Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV2Script(bytes.fromhex(reference_script["bytes"]))
         elif script_type == "plutusV3":
-            return PlutusV3Script(cbor2.loads(bytes.fromhex(reference_script["bytes"])))
+            return PlutusV3Script(bytes.fromhex(reference_script["bytes"]))
         else:
             return NativeScript.from_dict(reference_script["value"])
 
@@ -254,7 +255,10 @@ class KoiosChainContext(ChainContext):
         datum = None
 
         if result.get("inline_datum") is not None:
-            datum = RawCBOR(bytes.fromhex(result["inline_datum"]))
+            # Koios sends {"bytes": <CBOR hex>, "value": <decoded JSON>}. Plain hex is
+            # accepted too, for callers that already flatten the row themselves.
+            inline_datum = result["inline_datum"]
+            datum = RawCBOR(bytes.fromhex(inline_datum["bytes"] if isinstance(inline_datum, dict) else inline_datum))
 
         script = None
 

@@ -1,3 +1,4 @@
+import hashlib
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from pycardano import (
     SingleHostName,
     TransactionInput,
     Vote,
+    script_hash,
 )
 
 from pccontext.backend.koios import KoiosChainContext
@@ -161,6 +163,42 @@ class TestUtxo:
     def test_returns_none_when_unknown(self, chain_context):
         with patch("koios_python.URLs.get_utxo_info", return_value=[]):
             assert chain_context.utxo(TransactionInput.from_primitive([self.UTXO_ROW["tx_hash"], 0])) is None
+
+    def _output(self, chain_context, **fields):
+        row = dict(self.UTXO_ROW, **fields)
+        with patch("koios_python.URLs.get_utxo_info", return_value=[row]):
+            utxo, _ = chain_context.utxo(TransactionInput.from_primitive([row["tx_hash"], 0]))
+        return utxo.output
+
+    def test_inline_datum_object(self, chain_context):
+        """Koios sends the inline datum as an object, not a hex string."""
+        output = self._output(
+            chain_context,
+            datum_hash="75853022e339388a1dc92cae7d4f1485d145b850d76ee504cdb9a30a78b0d271",
+            inline_datum={"bytes": "d8799f01ff", "value": {"constructor": 0, "fields": [{"int": 1}]}},
+        )
+        assert output.datum.cbor == bytes.fromhex("d8799f01ff")
+        assert output.datum_hash is None
+
+    def test_inline_datum_already_flattened_to_hex(self, chain_context):
+        output = self._output(chain_context, inline_datum="d8799f01ff")
+        assert output.datum.cbor == bytes.fromhex("d8799f01ff")
+
+    @pytest.mark.parametrize("version", [1, 2, 3])
+    def test_plutus_reference_script_keeps_its_hash(self, chain_context, version):
+        script = "4d01000033222220051200120011"
+        on_chain = hashlib.blake2b(bytes([version]) + bytes.fromhex(script), digest_size=28).hexdigest()
+        output = self._output(
+            chain_context,
+            reference_script={"hash": on_chain, "type": f"plutusV{version}", "bytes": script, "value": None},
+        )
+        assert script_hash(output.script).payload.hex() == on_chain
+
+    def test_address_utxos_share_the_same_parsing(self, chain_context):
+        row = dict(self.UTXO_ROW, inline_datum={"bytes": "d87980", "value": {"constructor": 0, "fields": []}})
+        with patch("koios_python.URLs.get_address_utxos", return_value=[row]):
+            utxos = chain_context.utxos(row["address"])
+        assert [u.output.datum.cbor.hex() for u in utxos] == ["d87980"]
 
 
 class TestStakePools:

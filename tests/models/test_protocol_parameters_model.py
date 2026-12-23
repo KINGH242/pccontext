@@ -410,3 +410,21 @@ def test_exact_ratios_are_kept_and_ratio_strings_are_parsed():
     parsed = ProtocolParameters.from_dict({"pool_influence": "3/10", "price_mem": "0.0577"})
     assert parsed.pool_influence == 0.3
     assert parsed.price_mem == 0.0577
+
+
+def test_zero_is_a_value_not_a_missing_parameter():
+    """Test networks set some of these to 0, and mainnet's decentralization parameter is 0."""
+    names = ["pool_influence", "monetary_expansion", "treasury_expansion", "decentralization_param"]
+    names += ["price_mem", "price_step"]
+    params = ProtocolParameters(**dict.fromkeys(names, 0))
+    converted = params.to_pycardano()
+    assert {name: getattr(converted, name) for name in names} == dict.fromkeys(names, 0)
+
+    unset = ProtocolParameters().to_pycardano()
+    assert {name: getattr(unset, name) for name in names} == dict.fromkeys(names)
+
+
+def test_byte_price_from_the_cli_field():
+    assert ProtocolParameters.from_json({"utxoCostPerByte": 4310}).to_pycardano().coins_per_utxo_byte == 4310
+    assert ProtocolParameters.from_json({"utxoCostPerByte": 0}).to_pycardano().coins_per_utxo_byte == 0
+    assert ProtocolParameters().to_pycardano().coins_per_utxo_byte is None

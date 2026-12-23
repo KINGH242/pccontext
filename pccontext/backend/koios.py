@@ -87,6 +87,9 @@ _OGMIOS_PURPOSES = {
     "propose": "proposing",
 }
 
+KOIOS_PAGE_SIZE = 1000
+"""The most rows Koios returns for one request."""
+
 
 class KoiosChainContext(ChainContext):
     """A `Koios <https://api.koios.rest/>`_ API wrapper for the client code to interact with.
@@ -221,20 +224,34 @@ class KoiosChainContext(ChainContext):
             :class:`RequestException`: When the query fails.
             ValueError: When Koios answers with something other than rows.
         """
-        rows = self._paginate(lambda rng: self._address_utxos_page(address, rng))
-        return [self._utxo_from_result(row, address) for row in rows]
+        rows: List[JsonDict] = []
+        last: Optional[Tuple[str, int]] = None
+        while True:
+            page = self._address_utxos_page(address, last)
+            if not isinstance(page, list):
+                raise ValueError(f"Koios did not return the UTxOs of {address}: {page}")
+            rows.extend(page)
+            if len(page) < KOIOS_PAGE_SIZE:
+                return [self._utxo_from_result(row, address) for row in rows]
+            previous, last = last, (page[-1]["tx_hash"], int(page[-1]["tx_index"]))
+            if last == previous:
+                raise ValueError(f"Koios repeated a page of the UTxOs of {address}")
 
-    def _address_utxos_page(self, address: str, content_range: str) -> Any:
-        """The rows ``content_range`` names of an address's UTxOs.
+    def _address_utxos_page(self, address: str, after: Optional[Tuple[str, int]]) -> Any:
+        """The next rows of an address's UTxOs, following the output ``after``.
 
-        koios-python asks for them with a ``Range`` header, which Koios ignores on this
-        endpoint: every range gives the first 1000 rows. ``limit`` and ``offset`` work, and
-        a fixed order keeps rows from moving between pages.
+        koios-python asks for pages with a ``Range`` header, which Koios ignores on this
+        endpoint: every range gives the first 1000 rows. Continuing from the last output,
+        rather than from a row number, keeps an output spent or created between two pages
+        from moving the others across the boundary.
         """
-        first, last = map(int, content_range.split("-"))
+        params: Dict[str, Any] = {"order": "tx_hash,tx_index", "limit": KOIOS_PAGE_SIZE}
+        if after is not None:
+            tx_hash, index = after
+            params["or"] = f"(tx_hash.gt.{tx_hash},and(tx_hash.eq.{tx_hash},tx_index.gt.{index}))"
         response = requests.post(
             f"{str(self._endpoint).rstrip('/')}/address_utxos",
-            params={"order": "tx_hash,tx_index", "limit": last - first + 1, "offset": first},
+            params=params,
             json={"_addresses": [address], "_extended": True},
             headers={"Authorization": f"Bearer {self._api_key}"} if self._api_key else {},
             timeout=60,

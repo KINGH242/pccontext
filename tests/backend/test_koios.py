@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
@@ -212,16 +213,58 @@ class TestUtxo:
         }
 
     @staticmethod
-    def _address_utxos(rows, honours_offset=True):
-        """Koios's ``/address_utxos``, which pages by URL and ignores a ``Range`` header."""
+    def _address_utxos(rows, honours_filter=True):
+        """Koios's ``/address_utxos``, which pages by URL and ignores a ``Range`` header.
+
+        ``rows`` is read at every request, so a test can change it between pages.
+        """
+
+        def key(row):
+            return row["tx_hash"], row["tx_index"]
 
         def post(url, params, json, **_):
             assert url.endswith("/address_utxos")
             assert json["_extended"] is True
-            first = params["offset"] if honours_offset else 0
-            return Mock(json=lambda: rows[first : first + params["limit"]])
+            found = sorted(rows, key=key) if params.get("order") == "tx_hash,tx_index" else rows[::-1]
+            if honours_filter and "or" in params:
+                match = re.fullmatch(
+                    r"\(tx_hash\.gt\.(\w+),and\(tx_hash\.eq\.(\w+),tx_index\.gt\.(\d+)\)\)", params["or"]
+                )
+                assert match and match[1] == match[2]
+                found = [row for row in found if key(row) > (match[1], int(match[3]))]
+            return Mock(json=lambda: found[: params["limit"]])
 
         return patch("pccontext.backend.koios.requests.post", side_effect=post)
+
+    def test_utxos_survive_a_change_between_pages(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(1500)]
+        with self._address_utxos(rows) as post:
+            answer = post.side_effect
+
+            def spend_one_after_the_first_page(*args, **kwargs):
+                response = answer(*args, **kwargs)
+                page = response.json()
+                if post.call_count == 1:
+                    del rows[0]
+                return Mock(json=lambda: page)
+
+            post.side_effect = spend_one_after_the_first_page
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [u.input.index for u in utxos] == list(range(1500))
+
+    def test_utxos_page_ends_inside_a_transaction(self, chain_context):
+        rows = [dict(self.UTXO_ROW, tx_hash=f"{tx:064x}", tx_index=i) for tx in range(300) for i in range(7)]
+        with self._address_utxos(rows):
+            utxos = chain_context.utxos(self.UTXO_ROW["address"])
+        assert [(str(u.input.transaction_id), u.input.index) for u in utxos] == [
+            (row["tx_hash"], row["tx_index"]) for row in rows
+        ]
+
+    def test_utxos_refuse_an_error_body(self, chain_context):
+        error = Mock(json=lambda: {"code": "57014", "message": "canceling statement"})
+        with patch("pccontext.backend.koios.requests.post", return_value=error):
+            with pytest.raises(ValueError, match="canceling statement"):
+                chain_context.utxos(self.UTXO_ROW["address"])
 
     @pytest.mark.parametrize("count", [0, 999, 1000, 1475, 2000])
     def test_utxos_reads_every_page(self, chain_context, count):
@@ -233,7 +276,7 @@ class TestUtxo:
 
     def test_a_repeated_page_ends_in_an_error(self, chain_context):
         rows = [dict(self.UTXO_ROW, tx_index=i) for i in range(1000)]
-        with self._address_utxos(rows, honours_offset=False), pytest.raises(ValueError, match="repeated"):
+        with self._address_utxos(rows, honours_filter=False), pytest.raises(ValueError, match="repeated"):
             chain_context.utxos(self.UTXO_ROW["address"])
 
     def test_address_utxos_share_the_same_parsing(self, chain_context):
@@ -337,7 +380,8 @@ class TestStakePools:
         statuses = ["registered", "retiring", "retired"]
         rows = [{"pool_id_hex": f"{i:056x}", "pool_status": status} for i, status in enumerate(statuses)]
         with patch("koios_python.URLs.get_pool_list", return_value=rows):
-            assert len(chain_context.stake_pools()) == 2
+            pools = chain_context.stake_pools()
+        assert [pool.pool_key_hash.payload.hex() for pool in pools] == [f"{0:056x}", f"{1:056x}"]
 
     def test_stake_pools_reads_every_page(self, chain_context):
         def pages(content_range="0-999"):

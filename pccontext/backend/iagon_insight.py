@@ -3,7 +3,7 @@
 import hashlib
 import os
 from fractions import Fraction
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 import cbor2
 import httpx2
@@ -485,7 +485,28 @@ class IagonInsightChainContext(ChainContext):
             return None
         address = self._required(row.get("address"), f"output {tx_hash}#{index}'s address")
         utxo = self._utxo(tx_hash, index, address, row)
+        if utxo.output.script is None:
+            # Unlike an address's UTxO list, this endpoint says nothing about
+            # reference scripts, so read the output from the transaction itself.
+            utxo.output.script = self._script_in_transaction(tx_hash, index)
         return utxo, self._is_spent(tx_hash, index, address)
+
+    def _script_in_transaction(self, tx_hash: str, index: int) -> Optional[Script]:
+        """The reference script output ``index`` carries in the transaction's CBOR."""
+        body = cbor2.loads(self.transaction_cbor(tx_hash))[0]
+        outputs = body[1]
+        # A failed transaction's collateral return comes after its regular outputs.
+        output = outputs[index] if index < len(outputs) else body.get(16)
+        # Outputs from before Babbage are arrays, which cannot hold a script.
+        if not isinstance(output, Mapping) or 3 not in output:
+            return None
+        language, script = cbor2.loads(output[3].value)
+        if language == 0:
+            return NativeScript.from_primitive(script)
+        plutus = {1: PlutusV1Script, 2: PlutusV2Script, 3: PlutusV3Script}.get(language)
+        if plutus is None:
+            raise IagonInsightError(f"Output {tx_hash}#{index} has a reference script of unknown language {language}")
+        return plutus(script)
 
     def _is_spent(self, tx_hash: str, index: int, address: str) -> bool:
         tx = self._data(f"transaction {tx_hash}", get_tx_tx_hash, tx_hash) or {}

@@ -7,27 +7,35 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
+import cbor2
 import httpx2
 import pytest
 import requests
 from iagon_insight_client import AuthenticatedClient
 from pycardano import (
+    Address,
     DRep,
     ExecutionUnits,
     GovActionId,
     InfoAction,
     MultiHostName,
     NativeScript,
+    PlutusV1Script,
     PlutusV2Script,
+    PlutusV3Script,
     PoolKeyHash,
     RawCBOR,
     ScriptHash,
     ScriptPubkey,
     SingleHostAddr,
     SingleHostName,
+    Transaction,
+    TransactionBody,
     TransactionFailedException,
     TransactionId,
     TransactionInput,
+    TransactionOutput,
+    TransactionWitnessSet,
     VerificationKeyHash,
     script_hash,
 )
@@ -68,6 +76,12 @@ def page(rows: List[Any], has_more: bool = False) -> httpx2.Response:
     return ok(rows, {"limit": 100, "offset": 0, "hasMore": has_more})
 
 
+def transaction(script: Any = None) -> str:
+    """CBOR hex of a transaction whose output 1 carries ``script``."""
+    outs = [TransactionOutput(Address.from_primitive(ADDRESS), 2_000_000, script=s) for s in (None, script)]
+    return Transaction(TransactionBody(inputs=[], outputs=outs, fee=0), TransactionWitnessSet()).to_cbor_hex()
+
+
 def outputs(spent_by: Optional[str]) -> httpx2.Response:
     spent = {"tx_hash": spent_by, "slot_no": 205123600} if spent_by else None
     return page(
@@ -100,6 +114,7 @@ def routes() -> Dict[str, Any]:
                 "max_lovelace_supply": "45000000000000000",
             }
         ),
+        f"/v1/txs/{TX_HASH}/cbor": ok({"cbor": transaction()}),
         "/v1/epochs/latest": ok(
             {
                 "tip": {"slot": 205123568, "epoch": 672, "epoch_slot": 182768},
@@ -467,6 +482,32 @@ def test_utxo_by_input_reads_spending_from_the_output_history():
 
     missing, _ = make({f"/v1/txs/{TX_HASH}/utxos": None})
     assert missing.utxo(tx_input) is None
+
+
+@pytest.mark.parametrize(
+    "script",
+    [NATIVE, *(cls(bytes(PLUTUS)) for cls in (PlutusV1Script, PlutusV2Script, PlutusV3Script))],
+    ids=["native", "v1", "v2", "v3"],
+)
+def test_utxo_by_input_reads_the_reference_script_from_the_transaction(script):
+    """Iagon's transaction endpoint does not mention an output's reference script."""
+    context, _ = make({f"/v1/txs/{TX_HASH}/cbor": ok({"cbor": transaction(script)})})
+    found = context.utxo(TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 1))
+    assert found is not None
+    assert type(found[0].output.script) is type(script)
+    assert script_hash(found[0].output.script) == script_hash(script)
+
+
+def test_reference_script_lookup_handles_every_output_form():
+    legacy = [bytes(29), 1]
+    collateral_return = {0: bytes(29), 1: 1, 3: cbor2.CBORTag(24, cbor2.dumps([2, bytes(PLUTUS)]))}
+    unknown = {**collateral_return, 3: cbor2.CBORTag(24, cbor2.dumps([9, b""]))}
+    body = {0: [], 1: [legacy, unknown], 2: 0, 16: collateral_return}
+    context, _ = make({f"/v1/txs/{TX_HASH}/cbor": ok({"cbor": cbor2.dumps([body, {}, False, None]).hex()})})
+    assert context._script_in_transaction(TX_HASH, 0) is None
+    assert context._script_in_transaction(TX_HASH, 2) == PLUTUS
+    with pytest.raises(IagonInsightError, match="unknown language 9"):
+        context._script_in_transaction(TX_HASH, 1)
 
 
 def test_utxo_by_input_follows_the_cursor_and_rejects_a_missing_output():

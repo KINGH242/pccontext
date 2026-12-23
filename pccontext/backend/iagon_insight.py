@@ -84,6 +84,7 @@ from pycardano import Network as PyCardanoNetwork
 from pycardano import ProtocolParameters as PyCardanoProtocolParameters
 
 from pccontext.backend import ChainContext
+from pccontext.backend._reference_scripts import ReferenceScripts
 from pccontext.enums import DRepStatus, Era, Network, PoolStatus
 from pccontext.exceptions import IagonInsightError, PoolMetadataError, UnsupportedNetworkError
 from pccontext.models import (
@@ -209,6 +210,7 @@ class IagonInsightChainContext(ChainContext):
                 )
             client = AuthenticatedClient(base_url=base_url, token=key)
         self.client = client
+        self._reference_scripts = ReferenceScripts(lambda script_hash: self._script(script_hash))
         self._genesis_param: Optional[GenesisParameters] = None
         self._protocol_param: Optional[Tuple[int, ProtocolParameters]] = None
 
@@ -275,7 +277,8 @@ class IagonInsightChainContext(ChainContext):
         parsed = response.parsed
         if response.status_code != 200 or parsed is None or not hasattr(parsed, "data"):
             raise IagonInsightError(
-                f"Iagon Insight {what} failed: HTTP {int(response.status_code)} {response.content.decode(errors='replace')}"
+                f"Iagon Insight {what} failed: HTTP {int(response.status_code)} {response.content.decode(errors='replace')}",
+                status_code=int(response.status_code),
             )
         return parsed.to_dict().get("data")
 
@@ -432,7 +435,9 @@ class IagonInsightChainContext(ChainContext):
         else:
             raise IagonInsightError(f"Iagon Insight {what}: unknown datum_type {datum_type}")
 
-        script = self._script(row["script_hash"]) if row.get("script_hash") else None
+        script = None
+        if row.get("script_hash"):
+            script = self._reference_scripts.read([row["script_hash"]])[row["script_hash"]]
 
         return UTxO(
             TransactionInput.from_primitive([tx_hash, index]),
@@ -452,6 +457,8 @@ class IagonInsightChainContext(ChainContext):
                 f"UTxOs of {address}", get_utxos_address_address, address, limit=limit, offset=offset, cbor=True
             ),
         )
+        # Read together here, so that `_utxo` finds them already read.
+        self._reference_scripts.read(row["script_hash"] for row in rows if row.get("script_hash"))
         return [
             self._utxo(
                 self._required(row.get("transaction_id"), "a UTxO's transaction_id"),

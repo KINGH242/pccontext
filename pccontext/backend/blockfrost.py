@@ -61,6 +61,7 @@ from pycardano.transaction import (
 from pycardano.types import JsonDict
 
 from pccontext.backend import ChainContext
+from pccontext.backend._reference_scripts import ReferenceScripts
 from pccontext.enums import CommitteeMemberStatus, DRepStatus, Era, Network, PoolStatus
 from pccontext.exceptions import BlockfrostError, PoolMetadataError
 from pccontext.models import (
@@ -252,6 +253,7 @@ class BlockFrostChainContext(ChainContext):
 
         self._project_id = project_id or None
 
+        self._reference_scripts = ReferenceScripts(lambda script_hash: self._get_script(script_hash))
         self.api = BlockFrostApi(project_id=self._project_id or "", base_url=self._base_url, api_version="v0")
         # BlockFrostApi falls back to BLOCKFROST_PROJECT_ID when it gets no key. A
         # keyless endpoint must not be sent that key, so set it back; requests then
@@ -385,7 +387,9 @@ class BlockFrostChainContext(ChainContext):
 
     def _utxos(self, address: str) -> List[UTxO]:
         try:
-            results = self.api.address_utxos(address, gather_pages=True)
+            # Reading an address with many scripts can use up the service's limit, so the next
+            # listing has to be able to wait as well.
+            results = self._reference_scripts.patiently(lambda: self.api.address_utxos(address, gather_pages=True))
         except ApiError as e:
             if e.status_code == 404:
                 return []
@@ -393,6 +397,8 @@ class BlockFrostChainContext(ChainContext):
                 raise e
 
         utxos = []
+        script_hashes = (getattr(result, "reference_script_hash", None) for result in results)
+        scripts = self._reference_scripts.read(script_hash for script_hash in script_hashes if script_hash)
 
         for result in results:
             tx_in = TransactionInput.from_primitive([result.tx_hash, result.output_index])
@@ -426,7 +432,7 @@ class BlockFrostChainContext(ChainContext):
             script = None
 
             if hasattr(result, "reference_script_hash") and result.reference_script_hash:
-                script = self._get_script(result.reference_script_hash)
+                script = scripts[result.reference_script_hash]
 
             tx_out = TransactionOutput(
                 Address.from_primitive(address),
@@ -497,7 +503,11 @@ class BlockFrostChainContext(ChainContext):
         datum = RawCBOR(bytes.fromhex(inline_datum)) if inline_datum else None
 
         reference_script_hash = getattr(result, "reference_script_hash", None)
-        script = self._get_script(reference_script_hash) if reference_script_hash else None
+        script = (
+            self._reference_scripts.read([reference_script_hash])[reference_script_hash]
+            if reference_script_hash
+            else None
+        )
 
         tx_out = TransactionOutput(
             Address.from_primitive(result.address),

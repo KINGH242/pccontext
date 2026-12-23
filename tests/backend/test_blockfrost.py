@@ -117,6 +117,22 @@ class TestEvaluate:
         context.api.transaction_evaluate.return_value = SimpleNamespace(result=SimpleNamespace(EvaluationResult=units))
         assert context.evaluate_tx_cbor("84a0") == {"spend:0": ExecutionUnits(1700, 476468)}
 
+    def test_units_are_keyed_by_pycardano_tag(self, context):
+        """Blockfrost and Demeter answer ``vote`` and ``propose``; the builder looks up the tag names."""
+        names = ["spend", "mint", "certificate", "publish", "withdrawal", "withdraw", "vote", "propose"]
+        units = SimpleNamespace(**{f"{name}:{i}": _ns({"memory": 1, "steps": 2}) for i, name in enumerate(names)})
+        context.api.transaction_evaluate.return_value = SimpleNamespace(result=SimpleNamespace(EvaluationResult=units))
+        assert list(context.evaluate_tx_cbor("84a0")) == [
+            "spend:0",
+            "mint:1",
+            "certificate:2",
+            "certificate:3",
+            "withdrawal:4",
+            "withdrawal:5",
+            "voting:6",
+            "proposing:7",
+        ]
+
     def test_script_failure_raises(self, context):
         context.api.transaction_evaluate.return_value = _ns({"result": {"EvaluationFailure": {"ScriptFailures": {}}}})
         with pytest.raises(TransactionFailedException, match="ScriptFailures"):

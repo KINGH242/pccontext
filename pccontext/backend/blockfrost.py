@@ -88,6 +88,15 @@ __all__ = ["BlockFrostChainContext"]
 # fraction over 10^8 keeps every digit the API can meaningfully express.
 _MARGIN_DENOMINATOR = 100_000_000
 
+#: Ogmios's redeemer purposes that pycardano's transaction builder looks up under other
+#: names. Blockfrost and Demeter translate some of them, but not votes and proposals.
+_OGMIOS_PURPOSES = {
+    "publish": "certificate",
+    "withdraw": "withdrawal",
+    "vote": "voting",
+    "propose": "proposing",
+}
+
 
 def _try_fix_script(
     scripth: str, script: Union[PlutusV1Script, PlutusV2Script, PlutusV3Script]
@@ -565,7 +574,8 @@ class BlockFrostChainContext(ChainContext):
             raise TransactionFailedException(result)
         else:
             for k in vars(result.EvaluationResult):
-                return_val[k] = ExecutionUnits(
+                purpose, _, index = k.partition(":")
+                return_val[f"{_OGMIOS_PURPOSES.get(purpose, purpose)}:{index}"] = ExecutionUnits(
                     getattr(result.EvaluationResult, k).memory,
                     getattr(result.EvaluationResult, k).steps,
                 )

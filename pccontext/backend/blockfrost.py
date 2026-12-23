@@ -545,8 +545,21 @@ class BlockFrostChainContext(ChainContext):
             cbor = cbor.hex()
         with tempfile.NamedTemporaryFile(delete=False, mode="w") as f:
             f.write(cbor)
-        result = self.api.transaction_evaluate(f.name).result
-        os.remove(f.name)
+        try:
+            answer = self.api.transaction_evaluate(f.name)
+        except ApiError as e:
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Error code: {e.status_code}. Error message: {e.message}"
+            ) from e
+        finally:
+            os.remove(f.name)
+        # A transaction Ogmios cannot decode comes back as a `fault`, with no `result`.
+        result = getattr(answer, "result", None)
+        if result is None:
+            fault = getattr(answer, "fault", answer)
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Error: {getattr(fault, 'string', fault)}"
+            )
         return_val = {}
         if not hasattr(result, "EvaluationResult"):
             raise TransactionFailedException(result)

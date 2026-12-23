@@ -105,6 +105,23 @@ def test_blockfrost_chain_context(mock_api):
     assert chain_context.network == PyCardanoNetwork.TESTNET
 
 
+# -- Epoch rollover --------------------------------------------------------
+
+
+@pytest.mark.parametrize("first", ["epoch", "protocol_param"])
+def test_every_property_refreshes_after_an_epoch_boundary(context, first):
+    """Whichever property notices the new epoch, the rest must follow it."""
+    with patch("pccontext.backend.blockfrost.ProtocolParameters.from_json"):
+        _ = context.protocol_param
+        context._epoch_info = _ns({"epoch": 500, "end_time": 0})
+        context.api.epoch_latest.return_value = _ns({"epoch": 501, "end_time": 1 << 40})
+        context.api.epoch_latest_parameters.reset_mock()
+        getattr(context, first)
+        assert context.epoch == 501
+        _ = context.protocol_param
+    context.api.epoch_latest_parameters.assert_called_once()
+
+
 # -- Chain tip ------------------------------------------------------------
 
 

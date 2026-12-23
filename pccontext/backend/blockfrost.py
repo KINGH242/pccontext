@@ -271,6 +271,10 @@ class BlockFrostChainContext(ChainContext):
         if int(time.time()) < self._epoch_info.end_time:
             return False
         self._epoch_info = self.api.epoch_latest()
+        self._epoch = self._epoch_info.epoch
+        # Whichever property notices the rollover, the others must refresh too.
+        self._genesis_param = None
+        self._protocol_param = None
         return True
 
     @property
@@ -279,10 +283,8 @@ class BlockFrostChainContext(ChainContext):
 
     @property
     def epoch(self) -> int:
-        if not self._epoch or self._check_epoch_and_update():
-            new_epoch: int = self.api.epoch_latest().epoch
-            self._epoch = new_epoch
-        return self._epoch
+        self._check_epoch_and_update()
+        return self._epoch_info.epoch
 
     @property
     def last_block_slot(self) -> int:

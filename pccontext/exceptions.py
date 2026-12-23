@@ -67,11 +67,18 @@ class IagonInsightError(ValueError):
 
     :param message: explanation of the error
     :param status_code: the HTTP status Iagon answered with, when the query got that far
+    :param retry_after: the ``Retry-After`` header Iagon sent, if any
     """
 
-    def __init__(self, message="Iagon Insight query failed.", status_code: Optional[int] = None):
+    def __init__(
+        self,
+        message="Iagon Insight query failed.",
+        status_code: Optional[int] = None,
+        retry_after: Optional[str] = None,
+    ):
         self.message = message
         self.status_code = status_code
+        self.retry_after = retry_after
         super().__init__(self.message)
 
 

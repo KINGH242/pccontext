@@ -2,14 +2,19 @@ import json
 import threading
 import time
 from collections import Counter
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx2
 import pytest
 from blockfrost import ApiError
+from iagon_insight_client import AuthenticatedClient
+from iagon_insight_client.api.insight_scripts import get_scripts_script_hash
 from pycardano import NativeScript, script_hash
 
-from pccontext import BlockFrostChainContext
+from pccontext import BlockFrostChainContext, IagonInsightChainContext, Network
 from pccontext.backend import _reference_scripts
 from pccontext.backend._reference_scripts import ReferenceScripts
 from pccontext.exceptions import IagonInsightError
@@ -110,6 +115,72 @@ def test_a_lasting_failure_is_raised(waits, status, attempts):
     with pytest.raises(_Refused):
         ReferenceScripts(fetch).read(["a"])
     assert len(asked) == attempts
+
+
+def test_the_service_may_name_a_date(waits):
+    until = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    answers = iter([_limited({"Retry-After": until}), "script"])
+
+    def fetch(_):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    ReferenceScripts(fetch).read(["a"])
+    assert 28 <= waits[0] <= 30
+
+
+def test_a_wait_put_off_meanwhile_is_waited_out(waits):
+    scripts = ReferenceScripts(str)
+    scripts._resume_at = 110.0
+    sleep = _reference_scripts.time.sleep
+
+    def put_off(seconds):
+        sleep(seconds)
+        if len(waits) == 1:
+            scripts._resume_at = 125.0
+
+    _reference_scripts.time.sleep = put_off
+    scripts.read(["a"])
+    assert waits == [10, 15]
+
+
+def test_scripts_read_before_a_failure_are_kept():
+    asked = Counter()
+
+    def fetch(name):
+        asked[name] += 1
+        if name == "bad":
+            time.sleep(0.05)
+            raise _Refused(500)
+        return name
+
+    scripts = ReferenceScripts(fetch)
+    for _ in range(2):
+        with pytest.raises(_Refused):
+            scripts.read(["a", "b", "bad"])
+    assert asked == {"a": 1, "b": 1, "bad": 2}
+
+
+def test_iagon_says_how_long_to_wait(waits):
+    asked = []
+
+    def answer(request):
+        asked.append(request)
+        if len(asked) == 1:
+            return httpx2.Response(429, headers={"Retry-After": "7"}, text="slow down")
+        return httpx2.Response(200, json={"success": True, "data": {"type": "plutusV2"}})
+
+    client = AuthenticatedClient(
+        base_url="https://preprod.insight.iagon.com",
+        token="iagi_fake",
+        httpx_args={"transport": httpx2.MockTransport(answer)},
+    )
+    context = IagonInsightChainContext(api_key="iagi_fake", network=Network.PREPROD, client=client)
+    context._script = lambda wanted: context._data("script", get_scripts_script_hash, wanted)["type"]
+    assert context._reference_scripts.read(["00" * 28]) == {"00" * 28: "plutusV2"}
+    assert waits == [7]
 
 
 def test_a_failure_stops_the_rest():

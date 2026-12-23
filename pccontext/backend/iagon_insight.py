@@ -152,6 +152,7 @@ class _Reply(NamedTuple):
     status_code: int
     content: bytes
     parsed: Any
+    retry_after: Optional[str] = None
 
 
 class IagonInsightChainContext(ChainContext):
@@ -253,7 +254,7 @@ class IagonInsightChainContext(ChainContext):
             raise IagonInsightError(f"Iagon Insight request failed: {e}") from e
         status = int(response.status_code)
         if status != 200:
-            return _Reply(status, response.content, None)
+            return _Reply(status, response.content, None, response.headers.get("Retry-After"))
         try:
             parsed = endpoint._build_response(client=self.client, response=response).parsed
         except (KeyError, TypeError, ValueError) as e:
@@ -279,6 +280,7 @@ class IagonInsightChainContext(ChainContext):
             raise IagonInsightError(
                 f"Iagon Insight {what} failed: HTTP {int(response.status_code)} {response.content.decode(errors='replace')}",
                 status_code=int(response.status_code),
+                retry_after=response.retry_after,
             )
         return parsed.to_dict().get("data")
 

@@ -1,3 +1,37 @@
+## v0.9.2 (2026-12-23)
+
+### Behaviour changes
+
+- Koios reference scripts now have their on-chain hash. If you re-wrapped them to work around the old result, stop doing so.
+- A failed Koios address query raises instead of returning an empty list.
+- `stake_pools()` on Koios leaves out retired pools.
+- Kupo raises when it reports an inline datum it cannot supply, instead of returning its hash.
+- A decentralization parameter reported as 0 reads as 0, not `None`.
+
+### Fix
+
+- wait exactly as long as asked when reading reference scripts
+- raise when Kupo cannot supply an inline datum
+- keep Koios UTxO pages consistent when the address changes
+- keep protocol parameters that are 0
+- read every page of Koios UTxOs and stake pools
+- read native reference scripts through Nexus
+- read native reference scripts and hashed datums through Kupo
+- read native reference scripts and exact inline datums through cardano-cli
+- name vote and proposal units as PyCardano expects in Blockfrost, Demeter and Yaci
+- keep inline datum bytes in Nexus address UTxOs
+- raise TransactionFailedException when Blockfrost or Demeter refuse an evaluation
+- refresh Blockfrost and Demeter protocol parameters after an epoch boundary
+- return reference scripts from Iagon Insight UTxO lookups
+- send the transaction when evaluating through Koios
+- refresh Koios epoch data after an epoch boundary
+- parse native tokens in Koios UTxOs
+- read Koios inline datums and keep reference script hashes
+
+### Perf
+
+- read reference scripts in parallel and once through Blockfrost, Demeter and Iagon
+
 ## v0.9.1 (2026-12-09)
 
 ### Build

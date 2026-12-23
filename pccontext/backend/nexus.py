@@ -278,6 +278,9 @@ def _check_status(status: Optional[str]) -> None:
         raise NexusError(f"Unknown Nexus governance action status {status!r}.")
 
 
+_AnyScript = Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
+
+
 class NexusChainContext(ChainContext):
     """A chain context backed by the `Nexus <https://nexus.gerowallet.io>`_ API by Gero.
 
@@ -707,7 +710,7 @@ class NexusChainContext(ChainContext):
         )
         return UTxO(tx_input, output), bool(_required(row.spent, f"{what} spent"))
 
-    def _script(self, script_hash_hex: str) -> Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]:
+    def _script(self, script_hash_hex: str) -> _AnyScript:
         """A reference script by hash, checked against that hash.
 
         Raises:
@@ -717,8 +720,14 @@ class NexusChainContext(ChainContext):
         what = f"script {script_hash_hex}"
         info = self._call(what, get_script_by_hash, script_hash_hex, network=self._net(GetScriptByHashNetwork))
         script_type = str(_required(info.type_, f"{what} type")).lower()
+        script: _AnyScript
+        native_json = info.to_dict().get("json")
+        if script_type in ("timelock", "native") and not _value(info.cbor) and native_json:
+            # Nexus gives native scripts as JSON, without their CBOR. The hash check below
+            # shows whether encoding it again gave the script on chain.
+            script = NativeScript.from_dict(native_json)
+            return self._checked_script(script, script_hash_hex)
         data = _hex_bytes(_required(info.cbor, f"{what} cbor"), f"{what} cbor")
-        script: Union[PlutusV1Script, PlutusV2Script, PlutusV3Script, NativeScript]
         if script_type in ("timelock", "native"):
             script = NativeScript.from_cbor(data)
         elif script_type == "plutusv1":
@@ -729,6 +738,11 @@ class NexusChainContext(ChainContext):
             script = PlutusV3Script(data)
         else:
             raise NexusError(f"Nexus {what} has unknown type {script_type!r}.")
+        return self._checked_script(script, script_hash_hex)
+
+    @staticmethod
+    def _checked_script(script: _AnyScript, script_hash_hex: str) -> _AnyScript:
+        """``script``, or a :class:`NexusError` when it does not hash to ``script_hash_hex``."""
         actual = str(script_hash(script))
         if actual != script_hash_hex.lower():
             raise NexusError(f"Nexus script hashes to {actual}, not the requested {script_hash_hex}.")

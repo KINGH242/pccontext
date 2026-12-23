@@ -695,9 +695,10 @@ class TestUtxos:
         with pytest.raises(NexusError, match="not a policy id"):
             chain.utxo(TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0))
 
-    def _with_script(self, script_type: str, cbor: bytes, digest: str) -> NexusChainContext:
+    def _with_script(self, script_type: str, cbor: bytes, digest: str, **extra: Any) -> NexusChainContext:
         rows = [dict(UTXOS_BY_INPUT[0], reference_script_hash=digest)]
-        chain, _ = make({"utxos_by_input": rows, "script": {"hash": digest, "type": script_type, "cbor": cbor.hex()}})
+        script = {"hash": digest, "type": script_type, **({"cbor": cbor.hex()} if cbor else {}), **extra}
+        chain, _ = make({"utxos_by_input": rows, "script": script})
         return chain
 
     def test_reference_scripts_are_checked_against_their_hash(self):
@@ -715,6 +716,17 @@ class TestUtxos:
         found = chain.utxo(TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0))
         assert found is not None
         assert found[0].output.script == native
+
+    def test_native_reference_script_arrives_as_json(self):
+        """Nexus's own shape: ``native``, with ``json`` and no ``cbor``."""
+        spent_input = TransactionInput(TransactionId(bytes.fromhex(TX_HASH)), 0)
+        key = "b4e349518ac0cc027dfd8d362bda1edc2803b5184b032c0fa17faca5"
+        digest = "d09ef3041b6ad44c3a3371fe442ed0a147cff414582e0fe7f9caa9c1"
+        native = {"type": "all", "scripts": [{"type": "sig", "keyHash": key}, {"type": "before", "slot": 142419554}]}
+        chain = self._with_script("native", b"", digest, json=native)
+        assert str(script_hash(chain.utxo(spent_input)[0].output.script)) == digest
+        with pytest.raises(NexusError, match="hashes to"):
+            self._with_script("native", b"", "00" * 28, json=native).utxo(spent_input)
 
     def test_a_script_that_hashes_elsewhere_is_refused(self):
         plutus = PlutusV2Script(bytes.fromhex("4e4d01000033222220051200120011"))

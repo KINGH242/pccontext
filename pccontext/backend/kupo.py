@@ -218,8 +218,9 @@ class KupoChainContextExtension(ChainContext):
                 # hash. An output carries one or the other, never both.
                 if datum_hash and result.get("datum_type", "inline") == "inline":
                     datum = self._get_datum_from_kupo(result["datum_hash"])
-                    if datum is not None:
-                        datum_hash = None
+                    if datum is None:
+                        raise ValueError(f"Kupo has no datum for the inline datum of {tx_id}#{index}")
+                    datum_hash = None
 
                 if not result["value"]["assets"]:
                     tx_out = TransactionOutput(

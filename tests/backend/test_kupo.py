@@ -101,6 +101,12 @@ class TestUtxos:
         assert output.datum == RawCBOR(bytes.fromhex(self.DATUM))
         assert output.datum_hash is None
 
+    def test_inline_datum_kupo_cannot_supply_raises(self):
+        """Returning its hash would describe another output."""
+        with patch.object(TestUtxos, "DATUM", self.DATUM_HASH):
+            with pytest.raises(ValueError, match="inline datum of cd"):
+                self._output(datum_hash=self.DATUM_HASH, datum_type="inline")
+
     def test_hashed_datum_stays_a_hash_even_when_kupo_knows_the_datum(self):
         output = self._output(datum_hash=self.DATUM_HASH, datum_type="hash")
         assert output.datum is None

@@ -16,16 +16,21 @@ from pycardano import (
     GovActionId,
     HardForkInitiationAction,
     InfoAction,
+    InvalidBefore,
     MultiAsset,
     NewConstitution,
     NoConfidence,
     ParameterChangeAction,
     PlutusData,
     PlutusV2Script,
+    RawCBOR,
     RawPlutusData,
     Redeemer,
     RedeemerTag,
+    ScriptAll,
     ScriptHash,
+    ScriptNofK,
+    ScriptPubkey,
     Transaction,
     TransactionBody,
     TransactionId,
@@ -34,6 +39,7 @@ from pycardano import (
     TreasuryWithdrawalsAction,
     VerificationKeyHash,
     Vote,
+    script_hash,
 )
 from pycardano.exception import CardanoCliError, TransactionFailedException
 from requests import RequestException
@@ -49,6 +55,8 @@ from pccontext.enums import (
 )
 from pccontext.exceptions import CardanoCLIError
 from pccontext.models import GenesisParameters, ProtocolParameters
+
+HOLDER = "addr_test1wqvxuvh64q9zdqgrjt76d42eclk5wgdxtnsun4808cwg0dqxy2mj0"
 
 
 class _Action(PlutusData):
@@ -286,6 +294,10 @@ class TestCardanoCliChainContext:
 
         assert chain_context.evaluate_tx_cbor(_tx_with_redeemers()) == {}
         assert not any("calculate-plutus-script-cost" in cmd for cmd in commands)
+
+    def test_evaluate_tx_cbor_rejects_a_transaction_that_does_not_decode(self, chain_context):
+        with pytest.raises(TransactionFailedException, match="does not decode"):
+            chain_context.evaluate_tx_cbor("84a0")
 
     def test_evaluate_tx_cbor_rejects_a_failed_script(self, chain_context):
         cbor = _tx_with_redeemers((RedeemerTag.SPEND, 0))
@@ -561,6 +573,36 @@ class TestCardanoCliChainState:
         assert utxo.output.amount.coin == 708864940
         # A node only holds the live set, so anything it returns is unspent.
         assert is_spent is False
+
+    @pytest.mark.parametrize("raw", ["d8798101", "d8799f01ff", "d8799f5f5840" + "ab" * 64 + "41cdffff"])
+    def test_inline_datum_keeps_its_bytes(self, chain_context, raw):
+        """The JSON form does not say how the datum was encoded, so its hash could change."""
+        entry = {
+            "address": HOLDER,
+            "value": {"lovelace": 1},
+            "inlineDatum": {"constructor": 0, "fields": [{"int": 1}]},
+            "inlineDatumRaw": raw,
+            "inlineDatumhash": "00" * 32,
+        }
+        output = chain_context._utxo_from_raw(TransactionInput(TransactionId(bytes(32)), 0), entry).output
+        assert output.datum == RawCBOR(bytes.fromhex(raw))
+        assert output.datum_hash is None
+
+    def test_native_reference_script(self, chain_context):
+        """As cardano-cli 11 prints one: a text envelope, not the script's JSON."""
+        key = ScriptPubkey(VerificationKeyHash(bytes(28)))
+        native = ScriptAll([key, ScriptNofK(1, [key, InvalidBefore(1)])])
+        entry = {
+            "address": HOLDER,
+            "value": {"lovelace": 1},
+            "referenceScript": {
+                "script": {"cborHex": native.to_cbor_hex(), "description": "", "type": "SimpleScript"},
+                "scriptLanguage": "SimpleScriptLanguage",
+            },
+        }
+        output = chain_context._utxo_from_raw(TransactionInput(TransactionId(bytes(32)), 0), entry).output
+        assert output.script == native
+        assert script_hash(output.script) == script_hash(native)
 
     def test_utxo_returns_none_when_absent(self, chain_context):
         _stub_cli(chain_context, {"--tx-in": {}})

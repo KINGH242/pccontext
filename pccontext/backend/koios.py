@@ -79,6 +79,14 @@ from pccontext.models import (
     StakePoolVote,
 )
 
+#: Ogmios's redeemer purposes that pycardano's transaction builder looks up under other names.
+_OGMIOS_PURPOSES = {
+    "publish": "certificate",
+    "withdraw": "withdrawal",
+    "vote": "voting",
+    "propose": "proposing",
+}
+
 
 class KoiosChainContext(ChainContext):
     """A `Koios <https://api.koios.rest/>`_ API wrapper for the client code to interact with.
@@ -318,19 +326,35 @@ class KoiosChainContext(ChainContext):
         if isinstance(cbor, bytes):
             cbor = cbor.hex()
 
-        params = {"transaction": {"cbor": cbor}}
-        result = self.api.query(
-            "evaluateTransaction",
-            params,
-        )
+        # koios-python's query() drops the parameters and posts to the wrong URL,
+        # so call Koios's Ogmios endpoint directly.
+        url = f"{str(self._endpoint).rstrip('/')}/ogmios"
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        payload = {
+            "jsonrpc": "2.0",
+            "method": "evaluateTransaction",
+            "params": {"transaction": {"cbor": cbor}},
+        }
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=30)
+        except RequestException as e:
+            raise TransactionFailedException(f"Failed to evaluate transaction. Error: {e}") from e
+        try:
+            answer = response.json()
+        except ValueError as e:
+            # Koios explains some refusals, such as an expired API key, in plain text
+            raise TransactionFailedException(
+                f"Failed to evaluate transaction. Koios answered HTTP {response.status_code}: {response.text[:200]}"
+            ) from e
+        if not isinstance(answer, dict) or "result" not in answer:
+            error = answer.get("error", answer) if isinstance(answer, dict) else answer
+            raise TransactionFailedException(f"Failed to evaluate transaction. Error: {error}")
 
         result_dict = {}
 
-        for res in result:
+        for res in answer["result"]:
             purpose = res["validator"]["purpose"]
-            # Hotfix: this purpose has been renamed in the latest version of Ogmios
-            if purpose == "withdraw":
-                purpose = "withdrawal"
+            purpose = _OGMIOS_PURPOSES.get(purpose, purpose)
             result_dict[f"{purpose}:{res['validator']['index']}"] = ExecutionUnits(
                 mem=res["budget"]["memory"],
                 steps=res["budget"]["cpu"],

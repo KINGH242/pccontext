@@ -1,15 +1,20 @@
 import hashlib
+import json
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from pycardano import (
     DRep,
+    ExecutionUnits,
     GovActionId,
     MultiHostName,
     Network,
+    RedeemerTag,
     SingleHostAddr,
     SingleHostName,
+    TransactionFailedException,
     TransactionInput,
     Vote,
     script_hash,
@@ -229,6 +234,77 @@ class TestEpochRollover:
             assert chain_context.epoch == 654
             _ = chain_context.protocol_param
         params.assert_called_once_with(epoch_no=654)
+
+
+class TestEvaluate:
+    RESULT = [
+        {"validator": {"purpose": "spend", "index": 0}, "budget": {"memory": 1700, "cpu": 476468}},
+        {"validator": {"purpose": "withdraw", "index": 1}, "budget": {"memory": 1, "cpu": 2}},
+    ]
+
+    @staticmethod
+    def _answer(body, status=200):
+        response = requests.Response()
+        response.status_code = status
+        response._content = body.encode()
+        return response
+
+    @pytest.mark.parametrize("api_key,headers", [(None, {}), ("key", {"Authorization": "Bearer key"})])
+    @pytest.mark.parametrize("cbor", ["84a0", bytes.fromhex("84a0")])
+    def test_posts_the_transaction_once(self, chain_context, api_key, headers, cbor):
+        chain_context._api_key = api_key
+        body = json.dumps({"jsonrpc": "2.0", "result": self.RESULT})
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body)) as post:
+            units = chain_context.evaluate_tx_cbor(cbor)
+        post.assert_called_once_with(
+            "https://api.koios.rest/api/v1/ogmios",
+            json={
+                "jsonrpc": "2.0",
+                "method": "evaluateTransaction",
+                "params": {"transaction": {"cbor": "84a0"}},
+            },
+            headers=headers,
+            timeout=30,
+        )
+        assert units == {
+            "spend:0": ExecutionUnits(mem=1700, steps=476468),
+            "withdrawal:1": ExecutionUnits(mem=1, steps=2),
+        }
+
+    @pytest.mark.parametrize(
+        "body,status,reason",
+        [
+            ('{"error": {"code": 3010, "message": "Some scripts failed"}}', 400, "Some scripts failed"),
+            ("<html>404</html>", 404, "HTTP 404"),
+            ("Subscription expired, Please renew your token", 403, "Subscription expired"),
+            ("[]", 200, "Failed to evaluate"),
+        ],
+    )
+    def test_bad_answers_raise_without_retrying(self, chain_context, body, status, reason):
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body, status)) as post:
+            with pytest.raises(TransactionFailedException, match=reason):
+                chain_context.evaluate_tx_cbor("84a0")
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize("tag", list(RedeemerTag))
+    def test_units_are_keyed_by_pycardano_tag(self, chain_context, tag):
+        """The transaction builder looks units up as ``<tag name>:<index>``."""
+        ogmios = {
+            RedeemerTag.CERTIFICATE: "publish",
+            RedeemerTag.WITHDRAWAL: "withdraw",
+            RedeemerTag.VOTING: "vote",
+            RedeemerTag.PROPOSING: "propose",
+        }.get(tag, tag.name.lower())
+        row = {"validator": {"purpose": ogmios, "index": 0}, "budget": {"memory": 1, "cpu": 2}}
+        body = json.dumps({"jsonrpc": "2.0", "result": [row]})
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body)):
+            assert list(chain_context.evaluate_tx_cbor("84a0")) == [f"{tag.name.lower()}:0"]
+
+    def test_timeout_raises_without_retrying(self, chain_context):
+        with patch("pccontext.backend.koios.requests.post", side_effect=requests.Timeout("slow")) as post:
+            with pytest.raises(TransactionFailedException, match="slow"):
+                chain_context.evaluate_tx_cbor("84a0")
+        assert post.call_count == 1
 
 
 class TestStakePools:

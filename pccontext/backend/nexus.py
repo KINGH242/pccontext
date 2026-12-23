@@ -6,8 +6,9 @@ import json
 import os
 import time
 from fractions import Fraction
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar, Union, cast
 
+import cbor2
 import httpx2
 import requests
 from gerowallet_nexus_client import AuthenticatedClient
@@ -192,6 +193,17 @@ def _hex_bytes(text: str, what: str) -> bytes:
         return bytes.fromhex(_hex(text))
     except ValueError as e:
         raise NexusError(f"Nexus {what} is not hex: {text!r}.") from e
+
+
+def _inline_datum(utxo_cbor: bytes) -> Optional[RawCBOR]:
+    """The inline datum of an ``[input, output]`` pair, byte for byte.
+
+    Decoding a datum and encoding it again can change its bytes: a byte string
+    over 64 bytes loses the chunks the ledger requires.
+    """
+    output = cbor2.loads(utxo_cbor)[1]
+    option = output.get(2) if isinstance(output, Mapping) else None
+    return RawCBOR(option[1].value) if option and option[0] == 1 else None
 
 
 def _fraction(value: Union[int, float, str], what: str) -> Fraction:
@@ -626,10 +638,13 @@ class NexusChainContext(ChainContext):
             cbor = _hex_bytes(_required(row.cbor_hex, f"{what} cborHex"), f"{what} cborHex")
             try:
                 utxo = UTxO.from_cbor(cbor)
+                datum = _inline_datum(cbor)
             except Exception as e:
                 raise NexusError(f"Nexus {what} cborHex does not decode: {e}") from e
             if str(utxo.input.transaction_id) != tx_hash.lower() or utxo.input.index != index:
                 raise NexusError(f"Nexus {what}: cborHex is for {utxo.input.transaction_id}#{utxo.input.index}.")
+            if datum is not None:
+                utxo.output.datum = datum
             utxos.append(utxo)
         return utxos
 

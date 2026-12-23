@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
+import cbor2
 import httpx2
 import pytest
 from gerowallet_nexus_client import AuthenticatedClient
@@ -21,6 +22,7 @@ from pycardano import (
     MultiHostName,
     NativeScript,
     PlutusV2Script,
+    RawCBOR,
     ScriptHash,
     SingleHostAddr,
     SingleHostName,
@@ -603,6 +605,22 @@ class TestUtxos:
         assert request.url.params["page"] == "1"
         assert request.url.params["pageSize"] == "100"
         assert request.url.params["network"] == "CARDANO_PREPROD"
+
+    @pytest.mark.parametrize(
+        "datum",
+        ["d87980", "d8799f5f5840" + "ab" * 64 + "41cdffff"],
+        ids=["short", "chunked"],
+    )
+    def test_address_utxos_keep_inline_datum_bytes(self, datum):
+        """Re-encoding a datum would join the 64-byte chunks the ledger requires."""
+        tx_input, (address, coin) = cbor2.loads(bytes.fromhex(CBOR_HEX))
+        output = {0: address, 1: coin, 2: [1, cbor2.CBORTag(24, bytes.fromhex(datum))]}
+        row = {"txHash": TX_HASH, "txIndex": 0, "cborHex": cbor2.dumps([tx_input, output]).hex()}
+        chain, _ = make({"utxos": [row]})
+        (utxo,) = chain.utxos(ADDRESS)
+        assert utxo.output.datum == RawCBOR(bytes.fromhex(datum))
+        assert utxo.output.datum_hash is None
+        assert datum in utxo.output.to_cbor_hex()
 
     def test_a_utxo_whose_cbor_is_for_another_output_is_refused(self):
         chain, _ = make({"utxos": [{"txHash": SPENT_TX, "txIndex": 0, "cborHex": CBOR_HEX}]})

@@ -1,6 +1,6 @@
 import hashlib
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from pycardano import (
@@ -211,6 +211,24 @@ class TestUtxo:
         with patch("koios_python.URLs.get_address_utxos", return_value=[row]):
             utxos = chain_context.utxos(row["address"])
         assert [u.output.datum.cbor.hex() for u in utxos] == ["d87980"]
+
+
+class TestEpochRollover:
+    @pytest.mark.parametrize("first", ["epoch", "protocol_param"])
+    def test_every_property_refreshes(self, chain_context, first):
+        """Whichever property notices the new epoch, the rest must follow it."""
+        chain_context._epoch_info = {"end_time": 0}
+        chain_context._protocol_param = Mock()
+        with (
+            patch("koios_python.URLs.get_tip", return_value=[dict(TIP, epoch_no=654)]),
+            patch("koios_python.URLs.get_epoch_info", return_value=[{"epoch_no": 654, "end_time": 99999999999}]),
+            patch("koios_python.URLs.get_epoch_params", return_value=[{}]) as params,
+            patch("pccontext.backend.koios.ProtocolParameters.from_json"),
+        ):
+            getattr(chain_context, first)
+            assert chain_context.epoch == 654
+            _ = chain_context.protocol_param
+        params.assert_called_once_with(epoch_no=654)
 
 
 class TestStakePools:

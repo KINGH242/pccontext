@@ -144,7 +144,12 @@ class KoiosChainContext(ChainContext):
     def _check_epoch_and_update(self):
         if int(time.time()) < self._epoch_info["end_time"]:
             return False
-        self._epoch_info = self.api.get_tip()[0]["epoch_no"]
+        epoch: int = self.api.get_tip()[0]["epoch_no"]
+        self._epoch_info = self.api.get_epoch_info(epoch_no=epoch)[0]
+        self._epoch = epoch
+        # Whichever property notices the rollover, the others must refresh too.
+        self._genesis_param = None
+        self._protocol_param = None
         return True
 
     @property
@@ -153,9 +158,9 @@ class KoiosChainContext(ChainContext):
 
     @property
     def epoch(self) -> int:
-        if not self._epoch or self._check_epoch_and_update():
-            new_epoch: int = self.api.get_tip()[0]["epoch_no"]
-            self._epoch = new_epoch
+        self._check_epoch_and_update()
+        if self._epoch is None:
+            self._epoch = int(self.api.get_tip()[0]["epoch_no"])
         return self._epoch
 
     @property

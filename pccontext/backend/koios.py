@@ -1,7 +1,6 @@
 import contextlib
 import hashlib
-import os
-import tempfile
+import re
 import time
 from decimal import Decimal
 from fractions import Fraction
@@ -331,15 +330,23 @@ class KoiosChainContext(ChainContext):
         """
         if isinstance(cbor, str):
             cbor = bytes.fromhex(cbor)
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(cbor)
+        # koios-python's submit_tx() ignores the HTTP status and returns the
+        # refusal as if it were the hash, so call the endpoint directly.
+        headers = {"Content-Type": "application/cbor"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         try:
-            response = self.api.submit_tx(f.name)
+            response = requests.post(
+                f"{str(self._endpoint).rstrip('/')}/submittx", data=cbor, headers=headers, timeout=30
+            )
         except RequestException as e:
             raise TransactionFailedException(f"Failed to submit transaction. Error: {e}") from e
-        finally:
-            os.remove(f.name)
-        return response
+        tx_hash = response.text.strip().strip('"')
+        if not response.ok or not re.fullmatch(r"[0-9a-f]{64}", tx_hash):
+            raise TransactionFailedException(
+                f"Failed to submit transaction. Koios answered HTTP {response.status_code}: {response.text[:1000]}"
+            )
+        return tx_hash
 
     def evaluate_tx_cbor(self, cbor: Union[bytes, str]) -> Dict[str, ExecutionUnits]:
         """Evaluate execution units of a transaction.

@@ -1,6 +1,15 @@
 """Tests for the extended ChainContext interface and its defaults."""
 
+import logging
+
 import pytest
+from pycardano import (
+    InvalidArgumentException,
+    Transaction,
+    TransactionBody,
+    TransactionFailedException,
+    TransactionWitnessSet,
+)
 
 from pccontext import ChainContext
 from pccontext.enums import ContextType
@@ -59,6 +68,54 @@ class TestBaseChainContextDefaults:
 
     def test_context_type_defaults_to_online(self):
         assert ChainContext().context_type == ContextType.ONLINE
+
+
+class TestSubmitTx:
+    """PyCardano's `submit_tx` logs every attribute of the context."""
+
+    class KeyedContext(ChainContext):
+        def __init__(self, error=None):
+            self._api_key = "not-for-logs"
+            self.error = error
+            self.submitted = []
+
+        def submit_tx_cbor(self, cbor):
+            self.submitted.append(cbor)
+            if self.error:
+                raise self.error
+            return "ab" * 32
+
+    @pytest.mark.parametrize("error", [None, TransactionFailedException("refused")])
+    def test_does_not_log_the_attributes(self, caplog, error):
+        context = self.KeyedContext(error)
+        with caplog.at_level(logging.DEBUG, logger="PyCardano"):
+            if error:
+                with pytest.raises(TransactionFailedException, match="refused"):
+                    context.submit_tx("84a0")
+            else:
+                assert context.submit_tx("84a0") == "ab" * 32
+        assert "not-for-logs" not in caplog.text
+
+    def test_accepts_a_transaction_bytes_or_hex(self):
+        tx = Transaction(TransactionBody(fee=1), TransactionWitnessSet())
+        context = self.KeyedContext()
+        for form in (tx, tx.to_cbor(), tx.to_cbor_hex()):
+            context.submit_tx(form)
+        assert context.submitted == [tx.to_cbor(), tx.to_cbor(), tx.to_cbor_hex()]
+
+    def test_refuses_another_type(self):
+        context = self.KeyedContext()
+        with pytest.raises(InvalidArgumentException, match="int"):
+            context.submit_tx(1)  # ty: ignore[invalid-argument-type]
+        assert context.submitted == []
+
+    def test_no_backend_brings_the_logging_back(self):
+        import pccontext
+
+        contexts = [c for c in vars(pccontext).values() if isinstance(c, type) and issubclass(c, ChainContext)]
+        assert len(contexts) > 1
+        for context in contexts:
+            assert context.submit_tx is ChainContext.submit_tx, context.__name__
 
 
 class TestBackendIdentity:

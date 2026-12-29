@@ -375,6 +375,55 @@ class TestEvaluate:
         assert post.call_count == 1
 
 
+class TestSubmit:
+    TX_ID = "ab" * 32
+
+    @staticmethod
+    def _answer(body, status):
+        response = requests.Response()
+        response.status_code = status
+        response._content = body.encode()
+        return response
+
+    @pytest.mark.parametrize("api_key,auth", [(None, {}), ("key", {"Authorization": "Bearer key"})])
+    @pytest.mark.parametrize("cbor", ["84a0", bytes.fromhex("84a0")])
+    def test_posts_the_cbor_and_returns_the_hash(self, chain_context, api_key, auth, cbor):
+        chain_context._api_key = api_key
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(f'"{self.TX_ID}"', 202)) as post:
+            assert chain_context.submit_tx(cbor) == self.TX_ID
+        post.assert_called_once_with(
+            "https://api.koios.rest/api/v1/submittx",
+            data=bytes.fromhex("84a0"),
+            headers={"Content-Type": "application/cbor", **auth},
+            timeout=30,
+        )
+
+    @pytest.mark.parametrize(
+        "body,status,reason",
+        [
+            ('{"tag": "TxSubmitFail", "contents": "PPViewHashesDontMatch"}', 400, "PPViewHashesDontMatch"),
+            ("<html>Bad gateway</html>", 502, "HTTP 502"),
+            ('{"tag": "TxSubmitFail"}', 200, "TxSubmitFail"),
+        ],
+    )
+    def test_a_refusal_raises(self, chain_context, body, status, reason):
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer(body, status)):
+            with pytest.raises(TransactionFailedException, match=reason):
+                chain_context.submit_tx("84a0")
+
+    def test_timeout_raises(self, chain_context):
+        with patch("pccontext.backend.koios.requests.post", side_effect=requests.Timeout("slow")):
+            with pytest.raises(TransactionFailedException, match="slow"):
+                chain_context.submit_tx("84a0")
+
+    def test_a_refusal_does_not_log_the_api_key(self, chain_context, caplog):
+        chain_context._api_key = "not-for-logs"
+        with patch("pccontext.backend.koios.requests.post", return_value=self._answer("refused", 400)):
+            with pytest.raises(TransactionFailedException):
+                chain_context.submit_tx("84a0")
+        assert "not-for-logs" not in caplog.text
+
+
 class TestStakePools:
     def test_stake_pools_leaves_out_retired_pools(self, chain_context):
         statuses = ["registered", "retiring", "retired"]

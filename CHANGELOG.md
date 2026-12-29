@@ -1,3 +1,18 @@
+## v0.9.3 (2026-12-29)
+
+### Security
+
+- If you called `submit_tx()` with 0.9.2 or earlier, check your logs for API keys. A failed submission through Blockfrost, Demeter, Koios, Nexus or Iagon Insight logged the key at the default level, and a successful one logged it at debug level. Replace any key that others could have read there.
+
+### Behaviour changes
+
+- `submit_tx()` and `submit_tx_cbor()` on Koios raise `TransactionFailedException` when the transaction is refused, instead of returning the refusal. After a timeout the transaction may still have been accepted, so look up its hash before trying again.
+
+### Fix
+
+- raise when Koios refuses a transaction
+- keep API keys out of the log when submitting a transaction
+
 ## v0.9.2 (2026-12-23)
 
 ### Behaviour changes

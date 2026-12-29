@@ -8,7 +8,9 @@ from pycardano import (
     CommitteeHotCredential,
     DRep,
     GovActionId,
+    InvalidArgumentException,
     PoolOperator,
+    Transaction,
     TransactionInput,
     UTxO,
 )
@@ -56,6 +58,28 @@ class ChainContext(BaseChainContext):
         transfer file context overrides it.
         """
         return ContextType.ONLINE
+
+    def submit_tx(self, tx: Union[Transaction, bytes, str]) -> str:
+        """Submit a transaction.
+
+        Overrides PyCardano's method, which logs every attribute of the
+        context when submitting fails, API keys included.
+
+        Args:
+            tx (Union[Transaction, bytes, str]): The transaction to be submitted.
+
+        Returns:
+            str: The transaction hash.
+
+        Raises:
+            :class:`InvalidArgumentException`: When ``tx`` is of another type.
+            :class:`TransactionFailedException`: When fails to submit the transaction.
+        """
+        if isinstance(tx, Transaction):
+            return self.submit_tx_cbor(tx.to_cbor())
+        if isinstance(tx, (bytes, str)):
+            return self.submit_tx_cbor(tx)
+        raise InvalidArgumentException(f"Invalid transaction type: {type(tx)}, expected Transaction, bytes, or str")
 
     # -- Chain state ------------------------------------------------------
 

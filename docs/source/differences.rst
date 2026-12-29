@@ -115,6 +115,9 @@ Everything else on the interface — ``utxos``, ``submit_tx``, ``submit_tx_cbor`
 so these contexts drop into
 :class:`~pycardano.txbuilder.TransactionBuilder` unchanged.
 
+One difference is deliberate: PyCardano's ``submit_tx`` logs every attribute of
+the context, API keys included, and ``submit_tx`` here does not.
+
 Protocol parameters are much more complete
 ------------------------------------------
 

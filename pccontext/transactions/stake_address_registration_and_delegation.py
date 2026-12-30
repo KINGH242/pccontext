@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import List, Optional, Union
 
 from pycardano import (
@@ -14,6 +15,7 @@ from pycardano import (
 
 from pccontext import ChainContext
 from pccontext.exceptions import TransactionError
+from pccontext.utils.transaction_utils import DEFAULT_TTL, resolve_ttl
 
 
 def stake_address_registration_and_delegation(
@@ -22,6 +24,7 @@ def stake_address_registration_and_delegation(
     pool_id: str,
     send_from_addr: Address,
     signing_keys: Optional[List[Union[SigningKey, ExtendedSigningKey]]] = None,
+    ttl: Optional[Union[timedelta, int]] = DEFAULT_TTL,
 ) -> Transaction:
     """
     Generates an unwitnessed stake address registration and delegation transaction.
@@ -30,6 +33,7 @@ def stake_address_registration_and_delegation(
     :param pool_id: The pool ID (hex) to delegate to.
     :param send_from_addr: The address to send from.
     :param signing_keys: List of signing keys to be used for signing the transaction.
+    :param ttl: Time until expiry as a timedelta (default 1 hour), an absolute slot as an int, or None for no expiry.
     :return: An unsigned transaction object.
     """
     protocol_parameters = context.protocol_param
@@ -64,6 +68,7 @@ def stake_address_registration_and_delegation(
         )
 
     builder = TransactionBuilder(context)
+    builder.ttl = resolve_ttl(context, ttl)
 
     builder.add_input_address(send_from_addr)
 

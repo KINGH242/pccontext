@@ -68,6 +68,45 @@ that holds the keys.
        context, stake_verification_key, send_from_addr
    )
 
+Expiry (TTL)
+------------
+
+Every builder on this page sets a time to live, so a transaction that is never
+submitted cannot be submitted much later. The default is one hour, counted from
+the latest block. Pass ``ttl`` to change it:
+
+.. code-block:: python
+
+   from datetime import timedelta
+
+   from pccontext.transactions import withdraw_rewards
+
+   # Expires after 1 hour (the default)
+   tx = withdraw_rewards(context, stake_verification_key, send_from_addr, signing_keys)
+
+   # Expires after 10 minutes
+   tx = withdraw_rewards(
+       context, stake_verification_key, send_from_addr, signing_keys, ttl=timedelta(minutes=10)
+   )
+
+   # Expires at an absolute slot
+   tx = withdraw_rewards(
+       context, stake_verification_key, send_from_addr, signing_keys, ttl=context.last_block_slot + 7200
+   )
+
+   # Never expires
+   tx = withdraw_rewards(
+       context, stake_verification_key, send_from_addr, signing_keys, ttl=None
+   )
+
+An ``int`` is an absolute slot, as in PyCardano, not a number of seconds. A slot
+that has already passed, or a duration of zero or less, raises
+:class:`~pccontext.exceptions.TransactionError`.
+
+The TTL is part of what gets signed, so it cannot be changed afterwards. If
+collecting signatures can take more than an hour, pass a longer ``ttl`` when you
+build the transaction.
+
 Stake registration and deregistration
 -------------------------------------
 
@@ -277,12 +316,16 @@ Combining the pieces: build online, sign offline, submit online.
 .. code-block:: python
 
    # --- online machine -------------------------------------------------
+   from datetime import timedelta
    from pccontext import KoiosChainContext
    from pccontext.transactions import stake_address_registration
 
    context = KoiosChainContext()
    unsigned = stake_address_registration(
-       context, stake_verification_key, send_from_addr  # no signing_keys
+       context,
+       stake_verification_key,
+       send_from_addr,  # no signing_keys
+       ttl=timedelta(days=1),  # time to carry it to the offline machine and back
    )
    unsigned_cbor = unsigned.to_cbor_hex()
 

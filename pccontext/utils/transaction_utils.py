@@ -1,6 +1,49 @@
-from typing import Optional
+from __future__ import annotations
+
+from datetime import timedelta
+from fractions import Fraction
+from math import ceil
+from typing import TYPE_CHECKING, Optional, Union
 
 from pycardano import DRep, DRepKind, ScriptHash, VerificationKeyHash
+
+from pccontext.exceptions import TransactionError
+
+if TYPE_CHECKING:
+    from pccontext import ChainContext
+
+#: How long a generated transaction stays valid unless the caller says otherwise.
+DEFAULT_TTL = timedelta(hours=1)
+
+
+def resolve_ttl(
+    context: ChainContext,
+    ttl: Optional[Union[timedelta, int]] = DEFAULT_TTL,
+) -> Optional[int]:
+    """
+    Turns a time to live into the absolute slot a transaction expires at.
+    :param context: The chain context.
+    :param ttl: Time from the latest block as a timedelta, an absolute slot as an int, or None for no expiry.
+    :return: The absolute slot, or None.
+    """
+    if ttl is None:
+        return None
+
+    if isinstance(ttl, timedelta):
+        if ttl <= timedelta(0):
+            raise TransactionError(f"The TTL must be longer than zero, got {ttl}.")
+        # Some providers report the slot length as a string, and devnets use fractions of a second.
+        slot_length = Fraction(str(context.genesis_param.slot_length or 1))
+        slots = ceil(Fraction(ttl // timedelta(microseconds=1), 1_000_000) / slot_length)
+        return context.last_block_slot + slots
+
+    last_slot = context.last_block_slot
+    if ttl <= last_slot:
+        raise TransactionError(
+            f"The TTL slot {ttl} has already passed, the latest block is at slot {last_slot}. "
+            "An int is an absolute slot; pass a timedelta for a duration."
+        )
+    return ttl
 
 
 def get_drep(

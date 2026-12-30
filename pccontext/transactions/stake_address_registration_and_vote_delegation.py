@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import List, Optional, Union
 
 from pycardano import (
@@ -14,7 +15,7 @@ from pycardano import (
 
 from pccontext import ChainContext
 from pccontext.exceptions import TransactionError
-from pccontext.utils.transaction_utils import get_drep
+from pccontext.utils.transaction_utils import DEFAULT_TTL, get_drep, resolve_ttl
 
 
 def stake_address_registration_and_vote_delegation(
@@ -24,6 +25,7 @@ def stake_address_registration_and_vote_delegation(
     drep_kind: DRepKind,
     drep_id: Optional[str] = None,
     signing_keys: Optional[List[Union[SigningKey, ExtendedSigningKey]]] = None,
+    ttl: Optional[Union[timedelta, int]] = DEFAULT_TTL,
 ) -> Transaction:
     """
     Generates an unwitnessed stake address registration and vote delegation transaction.
@@ -33,6 +35,7 @@ def stake_address_registration_and_vote_delegation(
     :param drep_kind: The DRep kind.
     :param drep_id: The Delegate Representative ID (hex or bech32).
     :param signing_keys: List of signing keys to be used for signing the transaction.
+    :param ttl: Time until expiry as a timedelta (default 1 hour), an absolute slot as an int, or None for no expiry.
     :return: An unsigned transaction object.
     """
     stake_credential = StakeCredential(stake_vkey.hash())
@@ -66,6 +69,7 @@ def stake_address_registration_and_vote_delegation(
         )
 
     builder = TransactionBuilder(context)
+    builder.ttl = resolve_ttl(context, ttl)
 
     builder.add_input_address(send_from_addr)
 

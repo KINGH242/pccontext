@@ -287,6 +287,27 @@ chain_context.submit_tx(signed_stake_address_registration_tx)
 </details>
 
 <details>
+<summary><strong>Transaction Expiry (TTL)</strong></summary>
+
+Every transaction below expires 1 hour after the latest block. Pass `ttl` to change that:
+
+```python
+from datetime import timedelta
+
+from pccontext.transactions import withdraw_rewards
+
+tx = withdraw_rewards(
+    context=chain_context,
+    stake_vkey=stake_verification_key,
+    send_from_addr=address,
+    signing_keys=[payment_signing_key, stake_signing_key],
+    ttl=timedelta(minutes=10),  # or an absolute slot as an int, or None to never expire
+)
+```
+
+</details>
+
+<details>
 <summary><strong>Stake Address Deregistration</strong></summary>
 
 ```python

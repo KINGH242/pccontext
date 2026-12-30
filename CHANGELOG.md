@@ -1,3 +1,13 @@
+## v0.10.0 (2026-12-30)
+
+### Behaviour changes
+
+- Transactions from the staking, delegation and withdrawal builders now expire 1 hour after the latest block. They had no expiry before. If signing can take longer than that, pass a longer `ttl`, for example `ttl=timedelta(days=1)`, or `ttl=None` for no expiry.
+
+### Feat
+
+- set a ttl on generated transactions, 1 hour by default
+
 ## v0.9.3 (2026-12-29)
 
 ### Security
